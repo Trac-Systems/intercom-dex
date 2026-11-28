@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.65
+
+- Blind relay: a peer no longer stops about 15 seconds after a relay connection failed to start. HyperDHT starts a
+  15-second timeout before it pairs through a relay; if that pairing failed at once (the relay channel had just closed,
+  or the same pairing was already running), the timeout later exited the process with `ReferenceError: Cannot access
+  'dht' before initialization`. The attempt is now cancelled and dropped, and the peer retries. Same fix as
+  Trac-Systems/intercom v0.0.13. No dependency is patched.
+- All roles that use blind relays (apps, signers, venue, lock peers) should update.
+
 ## 0.1.64
 
 - Signers: a bond reservation with a timely delivery proof now closes as delivered without reading the Solana escrow
