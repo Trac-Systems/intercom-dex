@@ -31,11 +31,15 @@ const privateFile = file => /(^|\/)(?:node_modules|\.test-tmp|\.local|data|dex-d
 function checkText(file, text) {
   const errors = [];
   for (const [i, line] of text.split('\n').entries()) {
-    // Only this public gateway is exempt from the development-tool vocabulary.
-    const words = line.replace(/https:\/\/reset\.openmayhe[m]\.ai(?=[/\s"'`)}]|$)/gi, '');
+    // The manifest declares the same public gateway hostname without the URL scheme.
+    let words = line.replace(/https:\/\/reset\.openmayhe[m]\.ai(?=[/\s"'`)}]|$)/gi, '');
+    if (file === 'agenthub.json') words = words.replace(/^\s*"reset\.openmayhe[m]\.ai",?\s*$/, '');
     for (const [label, pattern] of rules) if (pattern.test(words)) errors.push(`${file}:${i + 1}: ${label}`);
     for (const [ip] of line.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)) {
-      if (!localIP(ip) && !(file === 'networks/mainnet.json' && bootstrapIPs.includes(ip) && line.includes(`"${ip}:10001"`))) {
+      const publicBootstrap = bootstrapIPs.includes(ip) && (
+        (file === 'networks/mainnet.json' && line.includes(`"${ip}:10001"`)) ||
+        (file === 'agenthub.json' && line.includes(`"${ip}"`)));
+      if (!localIP(ip) && !publicBootstrap) {
         errors.push(`${file}:${i + 1}: nonpublic server IP`);
       }
     }

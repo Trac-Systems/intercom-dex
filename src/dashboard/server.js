@@ -181,12 +181,18 @@ const same = (a, b) => typeof a === 'string' && Buffer.byteLength(a) === Buffer.
 const cookies = header => Object.fromEntries(String(header ?? '').split(';').map(p => p.trim().split('=')).filter(p => p.length === 2));
 
 // The request handler on its own, so tests can drive it without a socket. `port` is the bound port.
-export function dashboardHandler({ token, port, model, actions, confirmations, traffic, marketFeed = createMarketFeed({}), staticFiles = readStatic(), log = () => {} }) {
+export function dashboardHandler({ token, port, model, actions, confirmations, traffic, marketFeed = createMarketFeed({}), staticFiles = readStatic(), log = () => {}, hubOrigin }) {
+  const headers = { ...HEADERS };
+  const hubPort = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$(?![\s\S])/.exec(hubOrigin)?.[1];
+  if (hubPort !== undefined && Number(hubPort) <= 65535) {
+    delete headers['x-frame-options'];
+    headers['content-security-policy'] = headers['content-security-policy'].replace("frame-ancestors 'none'", "frame-ancestors 'self' " + hubOrigin);
+  }
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const origins = new Set([...hosts].map(h => `http://${h}`));
   const cookie = `dexdash${port}`;
   const send = (res, code, body, type = 'application/json; charset=utf-8', extra = {}) => {
-    res.writeHead(code, { ...HEADERS, 'content-type': type, ...extra });
+    res.writeHead(code, { ...headers, 'content-type': type, ...extra });
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   };
   const routes = {
@@ -321,7 +327,7 @@ export function locksControlHandler({ token, client, fallback = (_req, res) => {
 
 // Starts the dashboard for the role in this process: 127.0.0.1 only, a new token per start (written to
 // <dataDir>/dashboard.token and returned once as a URL). `traffic` is fed from the bridge's receive path.
-export async function startDashboard({ config, role, wallets = null, bridge, traffic = new TrafficLog(), log = () => {} }) {
+export async function startDashboard({ config, role, wallets = null, bridge, traffic = new TrafficLog(), log = () => {}, hubOrigin = process.env.AGENT_HUB_ORIGIN }) {
   const port = config.dashboard?.port;
   if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new Error('dashboard.port must be a port number');
   const nextOffer = config.role === 'trader' ? createNextOffer({ role, log }) : null;
@@ -334,6 +340,6 @@ export async function startDashboard({ config, role, wallets = null, bridge, tra
   const server = createServer();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   const bound = server.address().port;
-  server.on('request', dashboardHandler({ token, port: bound, model, actions, confirmations: createConfirmations(), traffic, marketFeed, staticFiles, log }));
+  server.on('request', dashboardHandler({ token, port: bound, model, actions, confirmations: createConfirmations(), traffic, marketFeed, staticFiles, log, hubOrigin }));
   return { url: `http://127.0.0.1:${bound}/?t=${token}`, port: bound, address: server.address().address, tokenFile: file, close: () => new Promise(r => server.close(r)) };
 }

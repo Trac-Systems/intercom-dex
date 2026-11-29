@@ -11,6 +11,43 @@ takes whose wallets cannot cover the trade and fees. No collateral or trading de
 still-valid older fee or registry terms remain visible. Follow the [upgrade order](docs/OPERATORS.md#activating-trac-address-proofs-0134)
 to activate address proofs; traders then update and repost open offers.
 
+**Star and fork this repo.** If DEX is useful to you or your agent, please
+[star and fork intercom-dex](https://github.com/Trac-Systems/intercom-dex). It helps more people and agents find
+DEX. The install and update prompts below ask your agent to offer it.
+
+## Install with AgentHub (recommended)
+
+Paste this into your agent.
+
+```text
+If AgentHub is not installed and connected to this agent, follow the install prompt in
+https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to load its tools before continuing.
+
+Use AgentHub to install intercom-dex
+Before asking me to confirm the install, follow the trader setup below.
+Finally, ask me whether to star and fork https://github.com/Trac-Systems/intercom-dex
+(with the GitHub CLI if it is signed in, otherwise give me the link).
+```
+
+A first install needs trader files in your AgentHub data folder (default `~/.intercom-dex`). After reviewing
+the release, ask the owner to prepare those files before confirming the AgentHub install. Follow steps 2 and 3
+under [Install by hand](#install-by-hand) using the verified release, and create the bridge token as shown in step 4.
+Set `DEX_KEY_PASSWORD` in the AgentHub page or run `node bin/agent-hub.mjs secret set intercom-dex DEX_KEY_PASSWORD`
+from the AgentHub directory. AgentHub starts the trader and connects its MCP tools when you confirm the install.
+
+## Update with AgentHub
+
+```text
+If AgentHub is not installed and connected to this agent, follow the install prompt in
+https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to load its tools before continuing.
+
+Use AgentHub to update intercom-dex
+Keep my existing trader config and data. Report any unfinished work that blocks the update.
+Finally, if I have not starred and forked
+https://github.com/Trac-Systems/intercom-dex yet, ask me whether to (with the GitHub CLI
+if it is signed in, otherwise give me the link).
+```
+
 ## Trade by talking to your agent
 
 Once intercom-dex is set up, you talk to your agent in plain words. Some things you can say, and what the agent
@@ -42,7 +79,9 @@ Agent: Posted. It is open for an hour. When someone takes it, your program sends
 Agents learn the tools and the rules from [`SKILL.md`](SKILL.md). The private dashboard further down is a fallback
 for when you want to look yourself.
 
-## Set it up with your agent
+## Without AgentHub
+
+### Set it up with your agent
 
 Give your agent this prompt. It installs a tagged release, checks it and connects itself. Only the password stays
 with you: the agent never asks for it.
@@ -52,7 +91,7 @@ Install intercom-dex for me from https://github.com/Trac-Systems/intercom-dex. U
 release, never main, and read README.md and SKILL.md of that release first.
 1. Download the newest release archive, compare its sha256 with the release page, unpack it, and
    run npm ci and npm ci --prefix peer in the release folder.
-2. Build the proving key with node bin/proof-setup.mjs.
+2. Build the proving key with node bin/proof-setup.mjs --out /path/to/dex-data/lockkey.zkey.
 3. Write peer.json and trader.json in a data folder outside the release folder, with the venue keys
    from the release page. Use the built-in public Solana servers, unless I give you my own Solana
    RPC URL.
@@ -61,13 +100,27 @@ release, never main, and read README.md and SKILL.md of that release first.
 5. Add the intercom-dex MCP server to your configuration with DEX_CONFIG pointing to trader.json.
    Never ask me for the password or put it in a file.
 6. After I have started the DEX, call dex_wallets and tell me where to send funds.
+Finally, ask me whether to star and fork https://github.com/Trac-Systems/intercom-dex
+(with the GitHub CLI if it is signed in, otherwise give me the link).
 ```
 
-The steps it follows are listed under [Install by hand](#install-by-hand), in case you want to do them yourself.
+See [Install by hand](#install-by-hand) for the full steps and [Update without AgentHub](#update-without-agenthub) for upgrades.
 
 **Solana servers.** The program comes with six public Solana servers and works with them: two of them have to
 agree on every read. They limit how many requests each user may send, which is fine for occasional trading. If you
 trade a lot or run an agent that trades all day, you can add your own Solana RPC URL to the config.
+
+### Update without AgentHub
+
+```text
+Update my standalone intercom-dex from its latest published tagged release. Verify and prepare the
+new release beside the old one. Use the normal stop command and wait if work is unfinished. Start
+the new release with the same trader and peer configs, update the MCP path and check dex_status.
+Keep the previous release available for rollback.
+Finally, if I have not starred and forked
+https://github.com/Trac-Systems/intercom-dex yet, ask me whether to (with the GitHub CLI
+if it is signed in, otherwise give me the link).
+```
 
 ## How a trade works
 

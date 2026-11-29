@@ -1,0 +1,224 @@
+{
+  "spec": 1,
+  "id": "intercom-dex",
+  "name": "DEX",
+  "version": "0.1.66",
+  "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
+  "toolPrefix": "dex",
+  "publisher": {
+    "name": "Trac Systems"
+  },
+  "homepage": "https://github.com/Trac-Systems/intercom-dex",
+  "license": "MIT",
+  "source": {
+    "type": "github",
+    "repo": "Trac-Systems/intercom-dex",
+    "tag": "v0.1.66",
+    "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
+  },
+  "runtime": {
+    "node": ">=23.11.0",
+    "install": "npm-ci",
+    "npmProjects": [
+      "peer"
+    ]
+  },
+  "paths": {
+    "data": "{home}/.intercom-dex",
+    "config": "{data}/trader.json"
+  },
+  "skill": "SKILL.md",
+  "run": {
+    "start": {
+      "argv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "start",
+        "--config",
+        "{config}"
+      ],
+      "mode": "background"
+    },
+    "stop": {
+      "argv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "stop",
+        "--config",
+        "{config}"
+      ],
+      "forceArgv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "stop",
+        "--config",
+        "{config}",
+        "--force"
+      ]
+    },
+    "status": {
+      "argv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "status",
+        "--config",
+        "{config}"
+      ],
+      "json": true,
+      "running": "running"
+    },
+    "logs": {
+      "argv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "logs",
+        "--config",
+        "{config}"
+      ]
+    },
+    "health": {
+      "argv": [
+        "{node}",
+        "{app}/bin/dex.mjs",
+        "status",
+        "--config",
+        "{config}"
+      ],
+      "expect": "running"
+    }
+  },
+  "mcp": {
+    "transport": "stdio",
+    "argv": [
+      "{node}",
+      "{app}/src/mcp/server.mjs"
+    ],
+    "env": {
+      "DEX_CONFIG": "{config}"
+    },
+    "startsApp": true
+  },
+  "dashboard": {
+    "fromStatus": "dashboard"
+  },
+  "secrets": [
+    {
+      "env": "DEX_KEY_PASSWORD",
+      "label": "Wallet password",
+      "required": true,
+      "help": "Unlocks the trader's wallet files. Stored in your keychain and only given to the DEX."
+    }
+  ],
+  "permissions": {
+    "network": [
+      "p2p",
+      "localhost",
+      "api.mainnet-beta.solana.com",
+      "public.rpc.solanavibestation.com",
+      "solana.api.pocket.network",
+      "solana.leorpc.com",
+      "solana-rpc.publicnode.com",
+      "www.tradingview.com",
+      "circom.info",
+      "explorer.solana.com",
+      "explorer.trac.network",
+      "reset.much.fun",
+      "reset.openmayhem.ai",
+      "github.com",
+      "codeload.github.com",
+      "node1.hyperdht.org",
+      "node2.hyperdht.org",
+      "node3.hyperdht.org",
+      "116.202.214.149",
+      "157.180.12.214"
+    ],
+    "money": true,
+    "moneyTools": [
+      "dex_offer",
+      "dex_take",
+      "dex_withdraw",
+      "dex_lock_post",
+      "dex_lock_take",
+      "dex_lock_pay",
+      "dex_lock_cancel",
+      "dex_stake"
+    ],
+    "files": [
+      "{app}/peer/node_modules"
+    ],
+    "processes": [
+      "bare",
+      "bare.exe",
+      "pear"
+    ],
+    "installScripts": [
+      "bigint-buffer",
+      "bufferutil",
+      "intercom-dex-peer",
+      "protobufjs",
+      "sodium-native",
+      "trac-msb",
+      "trac-peer",
+      "udx-native",
+      "utf-8-validate"
+    ]
+  },
+  "panels": [
+    {
+      "type": "number",
+      "title": "Open trades",
+      "source": {
+        "status": "trades.length"
+      }
+    },
+    {
+      "type": "number",
+      "title": "Signers online",
+      "source": {
+        "status": "signers.length"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Trades",
+      "source": {
+        "status": "trades"
+      }
+    }
+  ],
+  "install": {
+    "agentGuide": "README.md#install-with-agenthub-recommended",
+    "checks": [
+      {
+        "label": "Node version",
+        "argv": [
+          "{node}",
+          "-e",
+          "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 23 || (major === 23 && minor >= 11) ? 0 : 1)"
+        ],
+        "expect": null
+      },
+      {
+        "label": "DEX answers",
+        "argv": [
+          "{node}",
+          "{app}/bin/dex.mjs",
+          "status",
+          "--config",
+          "{config}"
+        ],
+        "expect": "running"
+      }
+    ]
+  },
+  "update": {
+    "agentGuide": "README.md#update-with-agenthub",
+    "channel": "github-releases",
+    "keepPrevious": true,
+    "whenIdle": true
+  },
+  "compat": {
+    "hub": ">=0.1 <1",
+    "peers": "0.1.x traders trade with each other; signer quorum must accept the version."
+  }
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.66
+
+- AgentHub: the DEX is now an AgentHub app. It ships its AgentHub manifest (`agenthub.json`) and is listed in the signed
+  AgentHub app list. With AgentHub, one line installs it: `Use AgentHub to install intercom-dex`. The DEX dashboard can
+  open inside the AgentHub page. README and SKILL.md describe installing with AgentHub first; the standalone install stays.
+- No change to trading, signers, venue or lock peers. Updating is optional.
+
 ## 0.1.65
 
 - Blind relay: a peer no longer stops about 15 seconds after a relay connection failed to start. HyperDHT starts a

@@ -77,6 +77,24 @@ test('no CORS, strict content policy, no caching; posts need JSON and the dashbo
   assert.equal(JSON.parse((await call(s.port, { path: '/api/preview', method: 'POST', cookie: s.cookie, body: { action: 'export', input: {} } })).body).error, 'Unknown action');
 });
 
+test('dashboard framing permits only the loopback AgentHub origin configured at startup', async t => {
+  for (const hubOrigin of ['http://127.0.0.1:4317', 'http://localhost:4317', 'http://127.0.0.1:65536', 'http://127.0.0.1:4317; *']) {
+    const saved = process.env.AGENT_HUB_ORIGIN;
+    process.env.AGENT_HUB_ORIGIN = hubOrigin;
+    let s;
+    try { s = await start(t); }
+    finally {
+      if (saved === undefined) delete process.env.AGENT_HUB_ORIGIN;
+      else process.env.AGENT_HUB_ORIGIN = saved;
+    }
+    const response = await call(s.port);
+    const allowed = hubOrigin === 'http://127.0.0.1:4317';
+    const expected = allowed ? "frame-ancestors 'self' http://127.0.0.1:4317" : "frame-ancestors 'none'";
+    assert.ok(response.headers['content-security-policy'].split('; ').includes(expected));
+    assert.equal(response.headers['x-frame-options'], allowed ? undefined : 'DENY');
+  }
+});
+
 test('state and traffic never contain secrets; traffic rows carry labels for known keys', async t => {
   const s = await start(t), f = s.fx.f;
   const reg = f.registry.signers[2];

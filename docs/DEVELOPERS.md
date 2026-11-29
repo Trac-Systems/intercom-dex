@@ -49,6 +49,11 @@ Without `--ptau` the script downloads the file into the output folder and checks
 it. It checks the circuit files and the resulting key against the hashes in `src/proof/files.js`, and it refuses to
 overwrite an existing output.
 
+## AgentHub release asset
+
+Run `node scripts/agenthub-release-assets.mjs <version>` before committing the release files. It updates
+`agenthub.json` for the `vX.Y.Z` tag and prints the command to upload the manifest to that release.
+
 ## Running the tests
 
 The fast suite needs no network and no chain. Run it from a Git checkout; it stubs proofs and chain adapters:
