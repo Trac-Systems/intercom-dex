@@ -10,7 +10,9 @@ export function stopBlockers(role, wallets) {
   }));
   for (const w of wallets?.pending() ?? []) blockers.push({ kind: 'withdrawal', id: w.id, step: w.status });
   for (const p of role.locks?.positions.values() ?? []) {
-    if (p.state !== 'released') blockers.push({ kind: 'position', id: p.positionId, step: p.state });
+    // Same rule as the locks client's active positions: a position that ended unfunded without a lock holds nothing.
+    if (p.state === 'released' || (p.state === 'ended:unfunded' && !p.lock)) continue;
+    blockers.push({ kind: 'position', id: p.positionId, step: p.state });
   }
   return blockers;
 }
@@ -29,6 +31,7 @@ export function lifecycleHandler({ id, config, role, wallets, dashboard, stop, f
           id, dataDir: realpathSync(config.dataDir), pid: process.pid, software: SOFTWARE, node: process.version,
           ...(role.stakeView?.() ?? {}), warnings: deliveryWarnings([...(role.host?.trades.values() ?? [])], Math.floor(Date.now() / 1000)),
           signers: role.onlineSigners(), dashboard: dashboard(), blockers: stopBlockers(role, wallets), stopping,
+          openTrades: [...(role.host?.trades.values() ?? [])].filter(t => !isFinished(t)).length,
           trades: [...(role.host?.trades.values() ?? [])].map(t => ({ key: t.key, tradeId: t.state.tradeId ?? null,
             ...(deliveryStatus(t, Math.floor(Date.now() / 1000)) ? { delivery: deliveryStatus(t, Math.floor(Date.now() / 1000)) } : {}),
             role: t.role, phase: t.state.phase, reason: t.state.reason ?? null,

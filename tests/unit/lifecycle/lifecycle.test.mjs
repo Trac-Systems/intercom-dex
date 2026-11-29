@@ -223,6 +223,13 @@ test('live stop guard names every unfinished trade, checks buyer lock state, and
   await invoke(handler, 'POST', '/lifecycle/stop', { id: 'instance', force: true }); assert.equal(stops, 1);
   role.locks = { positions: new Map([['p', { positionId: 'p', state: 'taking' }]]) };
   assert.deepEqual(stopBlockers(role, { pending: () => [{ id: 'w', status: 'unconfirmed' }] }).map(b => b.kind), ['trade', 'withdrawal', 'position']);
+  // A position that ended unfunded without a lock holds nothing and must not block stop or update forever.
+  role.host.trades.clear();
+  role.locks = { positions: new Map([['u', { positionId: 'u', state: 'ended:unfunded' }], ['r', { positionId: 'r', state: 'released' }]]) };
+  assert.deepEqual(stopBlockers(role), []);
+  role.locks.positions.set('l', { positionId: 'l', state: 'ended:unfunded', lock: { id: 'x' } });
+  role.locks.positions.set('e', { positionId: 'e', state: 'ended:exercised' });
+  assert.deepEqual(stopBlockers(role).map(b => b.id), ['l', 'e']);
 });
 
 test('stop and status never act on a different instance or data folder; stale stop is harmless', async t => {

@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "intercom-dex",
   "name": "DEX",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
   "toolPrefix": "dex",
   "publisher": {
@@ -13,7 +13,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/intercom-dex",
-    "tag": "v0.1.66",
+    "tag": "v0.1.67",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -168,7 +168,7 @@
       "type": "number",
       "title": "Open trades",
       "source": {
-        "status": "trades.length"
+        "status": "openTrades"
       }
     },
     {

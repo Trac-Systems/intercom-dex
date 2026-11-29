@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.67
+
+- Stop and update no longer refuse because of a locks position that ended unfunded without a lock. Such a position
+  holds nothing; before, it blocked `dex stop` (and with it every update) until `--force`.
+- Status reports `openTrades`, the number of unfinished trades (the trade list also keeps finished ones). The AgentHub
+  panel "Open trades" shows this number.
+
 ## 0.1.66
 
 - AgentHub: the DEX is now an AgentHub app. It ships its AgentHub manifest (`agenthub.json`) and is listed in the signed
