@@ -43,6 +43,9 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
   background: var(--panel); border-bottom: 1px solid var(--line); }
 .brand { white-space: nowrap; }
 .brand .name { font-weight: 650; }
+.brand .logo { display: inline-block; vertical-align: -5px; margin-right: 8px; border-radius: 5px; }
+/* Inside AgentHub the hub shows the DEX icon and name: keep the role and network, drop the second logo. */
+.embedded .brand .logo, .embedded .brand .name { display: none; }
 .tabs { display: flex; gap: 2px; flex: 1; overflow-x: auto; }
 .tabs button { border: 0; background: none; color: var(--text-2); padding: 6px 12px; border-radius: 6px; font-size: 13px; }
 .tabs button[aria-selected="true"] { background: var(--sunken); color: var(--text); font-weight: 600; }

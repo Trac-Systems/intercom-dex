@@ -1,5 +1,8 @@
 // The dashboard page: polls /api/state, keeps one view per tab and lets each view update itself in place.
 import { $, h, api } from './dom.js';
+
+// Inside AgentHub (or any frame) the hub already shows the app icon and name.
+try { if (window.top !== window.self) document.documentElement.classList.add('embedded'); } catch { document.documentElement.classList.add('embedded'); }
 import { onAction, onConfirm } from './dialogs.js';
 import { bannersView } from './delivery.js';
 import { tradingView } from './trading.js';

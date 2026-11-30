@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.68
+
+- The dashboard has its own icon: in the browser tab, next to the name, and in AgentHub (0.2.2 and newer).
+- Inside AgentHub the dashboard hides its icon and name (AgentHub shows both) and keeps the role and network.
+- No change to trading, signers, venue or lock peers. Updating is optional.
+
 ## 0.1.67
 
 - Stop and update no longer refuse because of a locks position that ended unfunded without a lock. Such a position
