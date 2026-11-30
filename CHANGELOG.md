@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.69
+
+- Installs on every Node.js build again. MSB and trac-peer are now downloaded as fixed GitHub archives of the same
+  commits. Before, npm repacked them on each machine, and Node builds with a different compression library (for example
+  Homebrew's) got a different checksum and refused to install.
+- Same MSB 0.2.28 and trac-peer 0.4.16 code. No change to trading, signers, venue or lock peers. Updating is optional.
+
 ## 0.1.68
 
 - The dashboard has its own icon: in the browser tab, next to the name, and in AgentHub (0.2.2 and newer).
