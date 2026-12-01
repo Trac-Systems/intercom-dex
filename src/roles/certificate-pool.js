@@ -37,7 +37,7 @@ export class CertificatePool {
   stop() { this.stopped = true; clearInterval(this.timer); }
 
   async refill() {
-    if (this.stopped || this.busy) return;
+    if (this.stopped || this.busy || this.proof.preparation?.message()) return;
     this.busy = true;
     try {
       if (this.available().length >= this.target) return;

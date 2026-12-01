@@ -201,7 +201,9 @@ function traderView({ role, config, wallet, expired, now, nextOffer }) {
   const finished = trades.filter(t => isFinished(t)).sort((a, b) => b.state.now - a.state.now);
   const attention = [];
   if (status.network?.reconnecting) attention.push({ kind: 'network', text: status.network.message });
-  if (config.proof?.zkey && !existsSync(config.proof.zkey)) attention.push({ kind: 'key', text: 'The proving key file is missing. New trades cannot lock USDC until it is back at ' + config.proof.zkey + '.' });
+  const proofMessage = role.proofPreparation?.message();
+  if (proofMessage) attention.push({ kind: 'key', text: proofMessage });
+  else if (config.proof?.zkey && !existsSync(config.proof.zkey)) attention.push({ kind: 'key', text: 'The proving key file is missing. New trades cannot lock USDC until it is back at ' + config.proof.zkey + '.' });
   if (status.updateRequired) attention.push({ kind: 'update', text: 'This program needs an update before new trades can start.' });
   if (status.registryConflict) attention.push({ kind: 'paused', text: 'The venue published two different signer lists; new trades are paused.' });
   for (const p of status.pairs ?? []) if (p.reason) attention.push({ kind: 'paused', text: p.reason });

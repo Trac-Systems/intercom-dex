@@ -44,6 +44,24 @@ test('host resumes proving from persisted state and returns file errors as prove
   assert.equal(x.store.get('trade-buyer').state.phase, 'aborted');
   assert.ok(!x.bridge.sent.some(m => m.kind === 'deal')); assert.deepEqual(x.effects, []);
 });
+test('a resumed buyer can reach its deadline while awaiting first-start proof setup', async t => {
+  const state = snapshot('buyer', 'proving'), waiting = Promise.withResolvers(), ready = Promise.withResolvers();
+  let now = 101;
+  const preparation = { wait() { waiting.resolve(); return ready.promise; } };
+  const x = setup('buyer', state, { proof: { zkey: '/no-such-unit-test.zkey', preparation }, now: () => now });
+  x.store.put('trade-buyer', { ...x.record, outbox: {}, raw: [], buffer: [] });
+  t.after(() => { ready.resolve(); x.host.stop(); });
+  await x.host.start();
+  await waiting.promise;
+  assert.equal(x.host.trades.get(x.key).state.phase, 'proving');
+  now = state.draft.sendBy;
+  await x.host.deliver(x.key, { type: 'tick' });
+  ready.resolve();
+  const result = await finished(x.host, x.key);
+  assert.equal(result.state.reason, 'Negotiation deadline expired');
+  assert.ok(!result.state.lockAttempted);
+  assert.ok(!x.bridge.sent.some(m => m.kind === 'deal'));
+});
 test('host restores pending proof checks and persists refusal, with no seller transfer or signer ack', async t => {
   for (const name of ['seller', 'signer1']) {
     const s = snapshot(name, 'checkingProof'); s.deal.proof = {}; // malformed: cheap rejection, no real proving

@@ -69,6 +69,7 @@ export class Trader {
   constructor({ bridge, identity, store, solana, trac, me, serviceKey, mint, platformCollector, profile = null, proof, log = console.log, locks = null, validateBridge }) {
     if (typeof proof?.zkey !== 'string' || !isAbsolute(proof.zkey)) throw new Error('Traders require proof.zkey as an absolute path');
     Object.assign(this, { bridge, identity, store, me, serviceKey, mint: profile?.mint ?? mint, platformCollector: profile?.platformCollector ?? platformCollector, profile, log });
+    this.proofPreparation = proof.preparation;
     this.certificates = new CertificatePool({ store, proof, log });
     this.heartbeats = new Map(); this.startedAt = performance.now();
     this.takeQueue = Promise.resolve();
@@ -328,6 +329,7 @@ export class Trader {
       for (const envelope of duplicate.outbox[channel] ?? []) this.host.sendEnvelope(duplicate, channel, envelope).catch(e => this.log('send failed', envelope.kind, e.message));
       return;
     }
+    if (offer.side === 'buy' && this.proofPreparation?.message()) return decline('busy');
     if (trades.filter(t => t.state.mode === 'maker' && t.state.offerId === offer.offerId && beforeLock(t)).length >= MAX_TRADES_PER_OFFER) return decline('busy');
     if (trades.filter(t => t.state.mode === 'maker' && t.state.peer === m.from && beforeLock(t)).length >= MAX_NEGOTIATIONS_PER_TAKER) return decline('busy');
     const amount = BigInt(m.body.baseAmount);
@@ -398,6 +400,7 @@ export class Trader {
 
   async #makeOffer({ pair, side, baseAmount, price, ttlSec = 3600 }) {
     if (!Number.isSafeInteger(ttlSec) || ttlSec < 60 || ttlSec > 30 * 86400) throw new Error('ttlSec must be 60 s to 30 days');
+    if (side === 'buy') this.proofPreparation?.requireReady();
     const reg = this.registry.usable;
     const entry = this.#newPair(pair, reg?.version);
     if (BigInt(baseAmount) < BigInt(entry.minBaseAmount)) throw new Error('Amount below pair minimum');
@@ -528,6 +531,7 @@ export class Trader {
     this.#newPair(seen.offer.pair, seen.offer.registryVersion, seen.offer.software);
     const offer = this.availableOffer(offerId, now);
     if (!offer) throw new Error(STALE_OFFER_MESSAGE);
+    if (offer.side === 'sell') this.proofPreparation?.requireReady();
     if (!reg) throw new Error(this.registry.conflict ? 'The venue published two different registries; trading is paused' : 'No registry yet');
     const amount = String(baseAmount ?? offer.baseAmount);
     const pair = this.#newPair(offer.pair, offer.registryVersion, offer.software);

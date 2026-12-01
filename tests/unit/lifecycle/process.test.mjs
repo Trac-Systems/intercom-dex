@@ -56,15 +56,10 @@ function command(args, env) {
 
 // Real CLI, detached supervisor, HTTP control and shutdown. Chain/peer boundaries are inert;
 // the one HTTP listener binds 127.0.0.1:0 and publishes its assigned port into this test's config.
-test('detached CLI survives launcher exit, reports status/link, rejects unsafe stop and shuts down in order', { timeout: 25000 }, async t => {
+test('first detached CLI starts without a proving key, reports status/link, rejects unsafe stop and shuts down in order', { timeout: 25000 }, async t => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dex-process-'))), configFile = join(dir, 'trader.json');
-  const bridgeToken = join(dir, 'bridge-test.token'), controlToken = join(dir, 'control-test.token');
-  const config = { network: 'mainnet', role: 'trader', dataDir: join(dir, 'data'), servicePeerKey: 'cd'.repeat(32),
-    proof: { zkey: join(dir, 'unused-proof') }, bridge: { url: 'ws://127.0.0.1:1', tokenFile: bridgeToken },
-    control: { port: 1, tokenFile: controlToken }, dashboard: { port: 0 }, solana: {} };
-  writeFileSync(configFile, JSON.stringify(config));
-  writeFileSync(join(dir, 'peer.json'), JSON.stringify({ network: 'mainnet', role: 'trader', servicePeerKey: config.servicePeerKey, bridge: { port: 1, tokenFile: bridgeToken } }));
-  writeFileSync(bridgeToken, 'ab'.repeat(32), { mode: 0o600 });
+  const { traderDefaults } = JSON.parse(readFileSync(join(root, 'networks/mainnet.json')));
+  const config = { network: 'mainnet', role: 'trader', dataDir: join(dir, 'trader'), ...traderDefaults };
   const sources = {
     '/src/stake/runtime.js': 'export function createStakeRuntime(){return {async start(){},stop(){}}}',
     '/peer/scripts/pear-runner.mjs': `import {appendFileSync} from 'node:fs';
@@ -73,6 +68,9 @@ const stop=()=>{appendFileSync(${JSON.stringify(join(dir, 'order.txt'))},'peer\\
 process.on('message',m=>{if(m.type==='dex-stop')stop()});process.on('disconnect',stop);`,
     '/src/net/bridge.js': `export class Bridge { async connect(){return this} async info(){return {info:{role:'trader',servicePeerKey:'${config.servicePeerKey}',networkProfile:${JSON.stringify(resolveNetwork(config))}}}} on(){} close(){} }`,
     '/src/proof/lockproof.js': 'export async function checkProofFiles(){} export async function verifyLock(){} export async function proveLock(){} export async function makeLockCertificate(){}',
+    '/src/proof/preparation.js': `export function createProvingKeyPreparation(path,{log}) {
+if(path!==${JSON.stringify(join(dir, 'lockkey.zkey'))})throw Error('Incorrect default proving key path');
+return {start(){log('Synthetic proving key build started')},stop(){}} }`,
     '/src/roles/trader.js': `import {appendFileSync} from 'node:fs'; export class Trader {
 constructor(input){Object.assign(this,input);this.host={trades:new Map([['trade',{key:'synthetic-trade',role:'buyer',state:{phase:'locking'}}]])};this.mine=new Map()}
 async start(){} stop(){appendFileSync(${JSON.stringify(join(dir, 'order.txt'))},'trader\\n')}
@@ -105,8 +103,12 @@ const file=${JSON.stringify(configFile)},c=JSON.parse(readFileSync(file));c.cont
   assert.equal(started.stdout.match(/synthetic-access/g)?.length, 1);
   const record = readLock(config.dataDir);
   assert.ok(alive(record.pid) && alive(record.peerPid) && alive(record.traderPid));
+  const setupFiles = ['trader.json', 'peer.json', 'control.token', 'bridge.token', 'trader/keyring.json', 'trader/trac-wallet.json'];
+  const snapshot = () => setupFiles.map(name => readFileSync(join(dir, name)));
+  const initialFiles = snapshot();
   const second = await command(['start', '--config', configFile], env);
   assert.equal(second.code, 1); assert.match(second.stderr, /already running/);
+  assert.deepEqual(snapshot(), initialFiles);
   const status = await command(['status', '--config', configFile], env), info = JSON.parse(status.stdout);
   assert.equal(status.code, 0, status.stderr); assert.equal(info.running, true); assert.deepEqual(info.signers, ['synthetic-signer']);
   assert.match(info.dashboard, /synthetic-access/);
@@ -116,6 +118,7 @@ const file=${JSON.stringify(configFile)},c=JSON.parse(readFileSync(file));c.cont
   assert.equal(refused.code, 1); assert.match(refused.stderr, /synthetic-trade \(locking\)/);
   const logs = await command(['logs', 'trader', '--config', configFile], env);
   assert.equal(logs.code, 0); assert.match(logs.stdout, /DEX_ROLE_READY/);
+  assert.match(logs.stdout, /DEX_ROLE_READY[^\n]*\n[^\n]*Synthetic proving key build started/);
   assert.equal(logs.stdout.includes(password), false); assert.equal(logs.stdout.includes('synthetic-access'), false);
   const stopped = await command(['stop', '--force', '--config', configFile], env);
   assert.equal(stopped.code, 0, stopped.stderr); assert.equal(JSON.parse(stopped.stdout).stopped, true);

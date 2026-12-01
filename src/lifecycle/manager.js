@@ -7,11 +7,14 @@ import { readPrivateFile } from '../roles/keyring.js';
 import { hiddenInput } from '../wallets/input.js';
 import { acquireLock, alive, lockAlive, readLock, releaseLock, saveLock, requestStop } from './lock.js';
 import { logPaths, tailLog } from './logs.js';
+import { ensureFirstStartConfig, HUB_PASSWORD_REQUIRED } from './first-start.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-export function traderConfig(configFile) {
+export function traderConfig(configFile, { allowMissing = false } = {}) {
   if (!isAbsolute(configFile ?? '')) throw new Error('--config must be an absolute path');
-  const config = JSON.parse(readFileSync(configFile, 'utf8'));
+  let config;
+  try { config = JSON.parse(readFileSync(configFile, 'utf8')); }
+  catch (error) { if (allowMissing && error.code === 'ENOENT') return null; throw error; }
   if (config.role !== 'trader') throw new Error('Background lifecycle commands are for traders; servers keep their supervisor');
   if (!isAbsolute(config.dataDir ?? '')) throw new Error('Absolute trader dataDir required');
   if (!Number.isInteger(config.control?.port) || config.control.port < 1 || config.control.port > 65535 || !isAbsolute(config.control.tokenFile ?? '')) throw new Error('Trader control port and absolute tokenFile required');
@@ -28,18 +31,23 @@ export async function lifecycleCall(config, method, route, body) {
   return value;
 }
 
-export async function startDex(configFile, { peerConfig, env = process.env, prompt = hiddenInput, spawnChild = spawn, timeoutMs = 400000, isAlive = alive } = {}) {
+export async function startDex(configFile, { peerConfig, env = process.env,
+  prompt = process.stdin.isTTY && process.stderr.isTTY ? hiddenInput : null,
+  spawnChild = spawn, timeoutMs = 400000, isAlive = alive } = {}) {
+  if (peerConfig != null && !isAbsolute(peerConfig)) throw new Error('--peer-config must be an absolute path');
+  ensureFirstStartConfig(configFile);
   const config = traderConfig(configFile);
   peerConfig ??= join(dirname(configFile), 'peer.json');
-  if (!isAbsolute(peerConfig)) throw new Error('--peer-config must be an absolute path');
   const peer = JSON.parse(readFileSync(peerConfig, 'utf8'));
   if (peer.role !== 'trader' || peer.network !== config.network || peer.servicePeerKey !== config.servicePeerKey ||
       config.bridge?.url !== `ws://127.0.0.1:${peer.bridge?.port}` || peer.bridge?.tokenFile !== config.bridge?.tokenFile) throw new Error('Peer and trader configs must agree on role, network, venue and bridge');
+  const passwordName = config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD';
+  const supplied = env[passwordName] ?? env.DEX_KEY_PASSWORD;
+  if (!supplied && !prompt) throw new Error(HUB_PASSWORD_REQUIRED);
   const record = acquireLock(config.dataDir, { isAlive });
   let child;
   try {
-    const passwordName = config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD';
-    const password = env[passwordName] ?? env.DEX_KEY_PASSWORD ?? await prompt('Keyring password: ');
+    const password = supplied || await prompt('Keyring password: ');
     if (typeof password !== 'string' || password.length < 12) throw new Error('Keyring password of at least 12 characters required');
     const childEnv = { ...env, [passwordName]: password };
     if (config.trac?.passwordEnv && !childEnv[config.trac.passwordEnv]) childEnv[config.trac.passwordEnv] = password;
@@ -69,8 +77,9 @@ export async function startDex(configFile, { peerConfig, env = process.env, prom
 }
 
 export async function statusDex(configFile, { request = lifecycleCall, isAlive = alive } = {}) {
-  const config = traderConfig(configFile), record = readLock(config.dataDir);
-  const result = { running: false, phase: record ? 'stale' : 'stopped', logs: logPaths(config.dataDir), versions: record?.versions ?? null,
+  const config = traderConfig(configFile, { allowMissing: true });
+  const record = config && readLock(config.dataDir);
+  const result = { running: false, phase: record ? 'stale' : 'stopped', logs: logPaths(config?.dataDir ?? join(dirname(configFile), 'trader')), versions: record?.versions ?? null,
     pids: record ? { supervisor: record.pid, peer: record.peerPid ?? null, trader: record.traderPid ?? null } : null, signers: [], dashboard: null,
     restarts: record?.restarts ?? 0, lastExit: record?.lastExit ?? null, trades: [] };
   if (!record || !lockAlive(record, isAlive)) return result;
@@ -88,7 +97,8 @@ export async function statusDex(configFile, { request = lifecycleCall, isAlive =
 }
 
 export async function stopDex(configFile, { force = false, request = lifecycleCall, isAlive = alive, timeoutMs = 100000 } = {}) {
-  const config = traderConfig(configFile), record = readLock(config.dataDir);
+  const config = traderConfig(configFile, { allowMissing: true });
+  const record = config && readLock(config.dataDir);
   if (!record) return { stopped: true };
   if (!lockAlive(record, isAlive)) { releaseLock(record); return { stopped: true, stale: true }; }
   let response = { forced: force, blockers: [] };
@@ -109,18 +119,23 @@ export async function stopDex(configFile, { force = false, request = lifecycleCa
 
 export function dexLogs(configFile, name) {
   if (name !== undefined && !['peer', 'trader'].includes(name)) throw new Error('Expected logs [peer|trader]');
-  const paths = logPaths(traderConfig(configFile).dataDir);
+  const config = traderConfig(configFile, { allowMissing: true });
+  if (!config) return 'DEX has no logs yet.';
+  const paths = logPaths(config.dataDir);
   return (name ? [name] : ['peer', 'trader']).map(key => `== ${key}: ${paths[key]} ==\n${tailLog(paths[key])}`).join('\n');
 }
 
 export async function ensureTrader(configFile, { request = lifecycleCall, start = startDex, peerConfig } = {}) {
+  const created = ensureFirstStartConfig(configFile);
   const config = traderConfig(configFile);
+  const launch = () => start(configFile, { peerConfig, prompt: null });
+  if (created) return launch();
   let info;
   try {
     info = await request(config, 'GET', '/wallets');
   } catch (error) {
     if (error.code !== 'ENOENT' && error.cause?.code !== 'ECONNREFUSED') throw error;
-    return start(configFile, { peerConfig, prompt: async () => { throw new Error('Start DEX in your terminal with dex start, or set DEX_KEY_PASSWORD in the launch environment'); } });
+    return launch();
   }
   if (info.storage?.dataDir !== resolve(config.dataDir)) throw new Error('Control API belongs to another data folder');
   return { existing: true };

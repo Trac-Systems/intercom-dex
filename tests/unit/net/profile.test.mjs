@@ -23,7 +23,7 @@ function leaves(object, prefix = []) {
 function change(path, value) { return path.reduceRight((next, key) => ({ [key]: next }), value); }
 
 test('mainnet refuses every pinned leaf override and does not take missing pins from operator config', () => {
-  const pins = JSON.parse(readFileSync(new URL('../../../networks/mainnet.json', import.meta.url)));
+  const { traderDefaults, ...pins } = JSON.parse(readFileSync(new URL('../../../networks/mainnet.json', import.meta.url)));
   assert.equal(pins.mint, MINT); assert.equal(pins.programId, SOL2);
   for (const field of leaves(pins)) {
     const config = { network: 'mainnet', ...change(field, 'different') };
@@ -36,6 +36,7 @@ test('mainnet refuses every pinned leaf override and does not take missing pins 
   assert.throws(() => resolveNetwork({ network: 'mainnet', peer: { msbChannel: 'different' }, msbChannel: pins.peer.msbChannel }), /pins peer.msbChannel/);
   assert.throws(() => resolveNetwork({ network: 'mainnet', trac: { reset: { bootstrap: hex() } } }), /pins peer.trac.reset.bootstrap/);
   assert.equal(resolveNetwork({ network: 'mainnet' }).peer.msbNetworkId, 918);
+  assert.equal(resolveNetwork({ network: 'mainnet', ...traderDefaults }).traderDefaults, undefined);
   assert.deepEqual(resolveNetwork({ network: 'mainnet', trade: pins.trade }).trade,
     { sendWindowSec: 900, refundSec: 172800, graceSec: 300, minK: 2 });
   assert.throws(() => resolveNetwork({ network: 'mainnet', trade: null }), /Mainnet pins trade/);

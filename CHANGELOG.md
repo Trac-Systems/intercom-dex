@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.70
+
+- A first start sets the trader up by itself. Installing through AgentHub no longer fails with a missing `trader.json`:
+  the DEX writes `peer.json`, `trader.json` and its two access tokens in its data folder (default `~/.intercom-dex`),
+  with the venue keys built in. Existing files are never changed.
+- The proving key (about 300 MB download, checked against the pinned hash) is prepared in the background after the
+  first start. Until it is ready, only buying waits ("The proving key is still being prepared (n %)"); selling,
+  wallets and the market work right away.
+- The only thing you provide is the wallet password: `agent-hub secret set intercom-dex DEX_KEY_PASSWORD`.
+- No change to trading, signers, venue or lock peers. Updating is optional.
+
 ## 0.1.69
 
 - Installs on every Node.js build again. MSB and trac-peer are now downloaded as fixed GitHub archives of the same

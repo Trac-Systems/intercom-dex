@@ -10,6 +10,7 @@ export const PROOF_FILES = Object.freeze({
 export const ZKEY_SHA256 = '23c72437797a1796aca33c57765b97154657c8ee88624c177f5b9be03848e968'; // gitleaks:allow public proving-file checksum
 export const PTAU_BLAKE2B = '7e6a9c2e5f05179ddfc923f38f917c9e6831d16922a902b0b4758b8e79c2ab8a81bb5f29952e16ee6c5067ed044d7857b5de120a90704c1d3b637fd94b95b13e';
 export const PTAU_URL = 'https://circom.info/powersOfTau28_hez_final_18.ptau';
+export const PTAU_FILENAME = 'powersOfTau28_hez_final_18.ptau';
 
 export async function checkFileHash(path, expected, algorithm = 'sha256') {
   const hash = createHash(algorithm);

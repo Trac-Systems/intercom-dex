@@ -3,7 +3,7 @@ import { createStakeRuntime } from '../src/stake/runtime.js';
 import { PayoutRole } from '../src/roles/payout-runtime.js';
 import { createPayoutWallet } from '../src/stake/payout-wallet.js';
 // Runs one dex role (service | signer | trader | market-feed) next to its own peer. Usage: node bin/dex.mjs --config <abs path>
-import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -35,11 +35,13 @@ import { checkKeys } from '../src/fees/keys-check.js';
 import { withdrawPlatform, withPlatformLock } from '../src/fees/platform-withdraw.js';
 import { createFeeReader } from '../src/solana/fee-reader.js';
 import { checkProofFiles } from '../src/proof/lockproof.js';
+import { createProvingKeyPreparation } from '../src/proof/preparation.js';
 import { resolveNetwork, checkPeerProfile } from '../src/net/profile.js';
 import { startDashboard } from '../src/dashboard/server.js';
 import { startMarketFeed } from '../src/market-feed/runtime.js';
 import { controlHandler } from '../src/roles/control.js';
 import { startDex, stopDex, statusDex, dexLogs } from '../src/lifecycle/manager.js';
+import { defaultProvingKey, ensureFirstStartConfig, HUB_PASSWORD_REQUIRED } from '../src/lifecycle/first-start.js';
 import { lifecycleHandler } from '../src/lifecycle/control.js';
 import { parseStakeCommand, STAKE_HELP } from '../src/stake/cli.js';
 import { requestStop } from '../src/lifecycle/lock.js';
@@ -78,6 +80,7 @@ if (['start', 'stop', 'status', 'logs'].includes(command)) {
     process.exit(0);
   } catch (error) { console.error(error.message); process.exit(1); }
 }
+if (command === 'run' && !values['first-launch']) ensureFirstStartConfig(values.config);
 const config = JSON.parse(readFileSync(values.config, 'utf8'));
 if (['stake', 'rewards'].includes(command)) {
   if (config.role !== 'trader') throw new Error('Stake commands are trader only');
@@ -194,10 +197,18 @@ if (['balances', 'withdraw'].includes(command)) {
 const log = (...a) => console.log(new Date().toISOString(), config.role, ...a);
 
 if (!['service', 'signer', 'trader', 'payout', 'market-feed', 'lock-signer', 'lock-venue'].includes(config.role)) throw new Error('Invalid role');
+if (config.role === 'trader' && !process.env[config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD'] && !process.stdin.isTTY) {
+  console.error(HUB_PASSWORD_REQUIRED); process.exit(1);
+}
 if (config.role === 'trader' && (typeof config.proof?.zkey !== 'string' || !isAbsolute(config.proof.zkey))) {
   throw new Error('Traders require proof.zkey as an absolute path');
 }
-if (!['market-feed', 'payout'].includes(config.role) && !locksRole) await checkProofFiles(config.role === 'trader' ? { zkeyPath: config.proof.zkey } : {});
+const prepareProof = config.role === 'trader' && config.network === 'mainnet' && config.proof.zkey === defaultProvingKey(values.config) &&
+  !lstatSync(config.proof.zkey, { throwIfNoEntry: false });
+if (!['market-feed', 'payout'].includes(config.role) && !locksRole) {
+  await checkProofFiles(config.role === 'trader' && !prepareProof ? { zkeyPath: config.proof.zkey } : {});
+}
+const proofPreparation = prepareProof ? createProvingKeyPreparation(config.proof.zkey, { log }) : null;
 
 const bridge = await new Bridge({ url: config.bridge.url, token: readPrivateFile(config.bridge.tokenFile, 256).trim() }).connect();
 const peerInfo = (await bridge.info()).info;
@@ -267,7 +278,7 @@ if (locksRole) {
   } else if (config.role === 'trader') {
     const me = { dexKey: identity.publicKey, tracAddr: wallet.address, solAddr: keypair.publicKey.toBase58() };
     role = new Trader({ bridge, identity, store, solana, trac, me, profile, serviceKey: config.serviceKey, mint: profile.mint,
-      platformCollector: profile.platformCollector, proof: config.proof, log,
+      platformCollector: profile.platformCollector, proof: { ...config.proof, preparation: proofPreparation }, log,
       validateBridge: async () => {
         const info = (await bridge.info()).info;
         checkPeerProfile(info, profile);
@@ -299,7 +310,7 @@ if (locksRole) {
     stopping = true;
     role.stakeRuntime?.stop(); role.stop(); bridge.close();
     setImmediate(async () => {
-      try { trac.close(); await wallet?.close(); }
+      try { await proofPreparation?.stop(); trac.close(); await wallet?.close(); }
       finally { keys.solanaSecret?.fill(0); keys.storeKey.fill(0); process.exit(code); }
     });
   };
@@ -337,5 +348,5 @@ if (locksRole) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(0));
   // Traders restore their transport in place; other roles retain supervisor recovery.
   if (config.role !== 'trader') bridge.on('close', () => { log('bridge closed, exiting'); stop(75); });
-
+  void proofPreparation?.start();
 }

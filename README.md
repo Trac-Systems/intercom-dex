@@ -24,16 +24,17 @@ If AgentHub is not installed and connected to this agent, follow the install pro
 https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to load its tools before continuing.
 
 Use AgentHub to install intercom-dex
-Before asking me to confirm the install, follow the trader setup below.
 Finally, ask me whether to star and fork https://github.com/Trac-Systems/intercom-dex
 (with the GitHub CLI if it is signed in, otherwise give me the link).
 ```
 
-A first install needs trader files in your AgentHub data folder (default `~/.intercom-dex`). After reviewing
-the release, ask the owner to prepare those files before confirming the AgentHub install. Follow steps 2 and 3
-under [Install by hand](#install-by-hand) using the verified release, and create the bridge token as shown in step 4.
-Set `DEX_KEY_PASSWORD` in the AgentHub page or run `node bin/agent-hub.mjs secret set intercom-dex DEX_KEY_PASSWORD`
-from the AgentHub directory. AgentHub starts the trader and connects its MCP tools when you confirm the install.
+The DEX sets itself up on first start. The only thing you need to provide is a wallet password of at least
+12 characters. Set it in the AgentHub page or run `agent-hub secret set intercom-dex DEX_KEY_PASSWORD`.
+AgentHub starts the trader and connects its MCP tools when you confirm the install.
+
+On first start, the DEX downloads about 300 MB to build the proving key in the background. Wallets and markets
+are available while it works. Buying and starting a USDC trade lock require the key, and the dashboard shows
+its preparation progress.
 
 ## Update with AgentHub
 

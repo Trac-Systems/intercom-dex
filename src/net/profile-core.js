@@ -26,7 +26,7 @@ function complete(value, prefix = '') {
 }
 
 // Both processes resolve the same source profile. Only local accepts deployment overrides.
-export function resolveProfile(config, pins, isAbsolute) {
+export function resolveProfile(config, { traderDefaults: _traderDefaults, ...pins }, isAbsolute) {
   if (!['mainnet', 'local'].includes(config?.network)) throw new Error('Choose network: mainnet or local');
   const input = {};
   for (const key of ['mint', 'programId', 'platformCollector', 'peer', 'trade', 'chatRelays']) if (config[key] !== undefined) input[key] = config[key];

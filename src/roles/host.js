@@ -784,7 +784,13 @@ export class TradeHost {
         return;
       case 'prove':
         return this.#background(trade, 'prove', async () => {
-          try { return { type: 'proved', ok: true, proof: await proveLock(action, { zkeyPath: this.proof?.zkey }) }; }
+          try {
+            if (this.proof?.preparation) {
+              await this.proof.preparation.wait();
+              if (this.stopped || trade.state.phase !== 'proving' || this.now() >= trade.state.draft.sendBy) return { type: 'tick' };
+            }
+            return { type: 'proved', ok: true, proof: await proveLock(action, { zkeyPath: this.proof?.zkey }) };
+          }
           catch (error) { return { type: 'proved', ok: false, reason: error.message }; }
         }, result => result, { retries: 1 });
       case 'checkProof':

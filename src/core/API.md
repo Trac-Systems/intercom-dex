@@ -756,9 +756,12 @@ Seller phases are `reservingEscrow`, `transferring`, `awaitShares`, `claiming`,
 `complete`, `lost`, `aborted`. Signer phases are `holding`, `verifyingTransfer`,
 `persistingTransfer`, `published`, `expired`, `aborted`.
 
-Every `bin/dex.mjs` role calls `checkProofFiles` before connecting or opening keys.
-Traders require `proof:{zkey:'/absolute/path/lockkey.zkey'}`; their zkey hash is
-checked too. Pins live in `src/proof/files.js`. Verification caches the validated
+The service, signer and trader call `checkProofFiles` before connecting or opening keys.
+Traders require `proof:{zkey:'/absolute/path/lockkey.zkey'}`. Startup checks the
+zkey hash when the file is present. If the default mainnet `lockkey.zkey` next to
+the trader config is missing, a background process prepares it after the trader
+is ready. Buying becomes available once the process verifies the published key.
+Pins live in `src/proof/files.js`. Verification caches the validated
 verification key and returns false for malformed or invalid proofs. Proving is
 queued once per process, runs `snarkjs.plonk.fullProve` in a native worker thread,
 and verifies the result before returning it. The worker uses the installed

@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // MCP tools for a running trader (stdio). It talks only to the trader's local control API:
 // DEX_CONTROL_URL (e.g. http://127.0.0.1:47201) and DEX_CONTROL_TOKEN_FILE.
-import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { readPrivateFile } from '../roles/keyring.js';
-import { ensureTrader } from '../lifecycle/manager.js';
+import { ensureTrader, traderConfig } from '../lifecycle/manager.js';
 import { registerStakeTools } from './stake-tools.js';
 import { registerWalletTools } from './wallet-tools.js';
 import { registerChatTools } from './chat-tools.js';
@@ -18,8 +17,10 @@ import { pairSchema } from '../core/schemas.js';
 let config;
 if (process.env.DEX_CONFIG) {
   if (!isAbsolute(process.env.DEX_CONFIG)) throw new Error('DEX_CONFIG must be absolute');
-  config = JSON.parse(readFileSync(process.env.DEX_CONFIG, 'utf8'));
-  await ensureTrader(process.env.DEX_CONFIG, { peerConfig: process.env.DEX_PEER_CONFIG });
+  try {
+    await ensureTrader(process.env.DEX_CONFIG, { peerConfig: process.env.DEX_PEER_CONFIG });
+    config = traderConfig(process.env.DEX_CONFIG);
+  } catch (error) { console.error(error.message); process.exit(1); }
 }
 const url = config ? `http://127.0.0.1:${config.control.port}` : process.env.DEX_CONTROL_URL;
 if (new URL(url).hostname !== '127.0.0.1' || new URL(url).protocol !== 'http:') throw new Error('MCP requires the local control API');

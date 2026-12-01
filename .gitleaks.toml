@@ -7,3 +7,12 @@ paths = [
   '''(^|/)(node_modules|\.test-tmp|\.local|data|dex-data|peer-data|logs)/''',
   '''\.log$''',
 ]
+
+[[allowlists]]
+description = "Public mainnet venue identity keys published with v0.1.37."
+condition = "AND"
+paths = ['''^networks/mainnet\.json$''']
+regexes = [
+  '''^f5ac9f9cae208e0d8bb4e79e066e5ec423d6abb820377a5b0258e2ff358e6437$''',
+  '''^e5fed943601365608957d82588fd8b71e1e44457f2c2e80dcb5748fd803ff1f1$''',
+]

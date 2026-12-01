@@ -42,9 +42,9 @@ class FakeBridge extends EventEmitter {
   async request(body) { (this.requests ??= []).push(body); if (this.refuse) throw new Error('Unknown message type'); return {}; }
 }
 
-async function trader(p, { dir = mkdtempSync(join(tmpdir(), 'dex-trader-')), registry, serviceKey = random32() } = {}) {
+async function trader(p, { dir = mkdtempSync(join(tmpdir(), 'dex-trader-')), registry, serviceKey = random32(), preparation } = {}) {
   const bridge = new FakeBridge();
-  const t = new Trader({ proof: { zkey: "/unit-test-unused.zkey" }, bridge, identity: p.identity, store: openStore(dir, KEY),
+  const t = new Trader({ proof: { zkey: "/unit-test-unused.zkey", preparation }, bridge, identity: p.identity, store: openStore(dir, KEY),
     solana: null, trac: null, me: p.me,
     serviceKey, mint: MINT, platformCollector: SOL2, log: () => {} });
   await t.start();
@@ -64,6 +64,21 @@ function gateway(t, ok = true) {
   t.host.trac = { gatewayHealth: async () => state, gatewayHealthStatus: () => state };
   return state;
 }
+
+test('while proof setup runs, selling remains available and buying reports progress before trade admission', async () => {
+  const f = fixture(), alice = party(), bob = party();
+  let pending = 'The proving key is still being prepared (35 %).';
+  const preparation = { message: () => pending, requireReady() { if (pending) throw new Error(pending); } };
+  const a = await trader(alice, { registry: f.registry, preparation }), b = await trader(bob, { registry: f.registry, preparation });
+  const input = { pair: 'TNK/USDC', baseAmount: '1000000000000000000', price: '1' };
+  await assert.rejects(a.t.makeOffer({ ...input, side: 'buy' }), { message: pending });
+  const sell = await a.t.makeOffer({ ...input, side: 'sell' });
+  await post(b.bridge, alice, 'offer', sell);
+  await assert.rejects(b.t.takeOffer(sell.offerId, sell.baseAmount, sell.price), { message: pending });
+  assert.equal(b.t.host.trades.size, 0);
+  pending = null;
+  assert.equal((await a.t.makeOffer({ ...input, side: 'buy' })).side, 'buy');
+});
 
 for (const side of ['buy', 'sell']) {
   test(`RESET ${side} posting and reposting refuse unknown or unhealthy health before reserving; TNK posting still works`, async () => {
