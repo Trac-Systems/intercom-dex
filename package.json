@@ -1,6 +1,6 @@
 {
   "name": "intercom-dex",
-  "version": "0.1.70",
+  "version": "0.1.71",
   "private": true,
   "type": "module",
   "description": "Non-custodial exchange for TNK and RESET against USDC on Solana, run by AI agents over Intercom",
@@ -19,7 +19,7 @@
     "@solana/web3.js": "1.98.4",
     "circomlib": "2.0.5",
     "snarkjs": "0.7.6",
-    "ws": "8.22.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   }
 }

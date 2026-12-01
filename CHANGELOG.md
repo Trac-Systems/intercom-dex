@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.71
+
+- Security update: `ws` 8.22.0 -> 8.23.1 (and 7.5.13 -> 7.5.14 under `jayson`) for GHSA-37g9-w4hg-h9qr (memory growth
+  from unanswered automatic pong replies). The DEX only opens outgoing websocket connections (its own bridge and RPC
+  providers), so exposure was low.
+- No change to trading, signers, venue or lock peers.
+
 ## 0.1.70
 
 - A first start sets the trader up by itself. Installing through AgentHub no longer fails with a missing `trader.json`:
