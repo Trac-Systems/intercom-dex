@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.73
+
+- `dex status` stays small however long the trade history gets: it lists every unfinished trade plus the 50 most recent
+  finished ones, and `tradesTotal` gives the full count. AgentHub reads at most 4 MB of status output, which a history of
+  several thousand trades would have exceeded (follow-up to issue #6). The full history is unchanged in the trader and
+  its dashboard.
+- No change to trading, signers, venue or lock peers.
+
 ## 0.1.72
 
 - Fix: `dex status` and other CLI commands could cut their JSON output at 64 KB when the output goes to a pipe (for
