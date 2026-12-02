@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.72
+
+- Fix: `dex status` and other CLI commands could cut their JSON output at 64 KB when the output goes to a pipe (for
+  example AgentHub), so a trader with many trades got invalid status JSON and the AgentHub install rolled back (issue #6).
+  The CLI now waits until its output is written before it exits (capped at 5 s).
+- No change to trading, signers, venue or lock peers.
+
 ## 0.1.71
 
 - Security update: `ws` 8.22.0 -> 8.23.1 (and 7.5.13 -> 7.5.14 under `jayson`) for GHSA-37g9-w4hg-h9qr (memory growth

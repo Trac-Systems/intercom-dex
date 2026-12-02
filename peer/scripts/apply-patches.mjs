@@ -19,4 +19,4 @@ for (const p of patches) {
   fs.writeFileSync(file, text.replace(p.original, p.patched));
   console.log(`patch ${p.name}: applied to ${p.package} ${version}`);
 }
-if (failed) process.exit(1);
+if (failed) process.exitCode = 1;

@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { plonk, zKey } from 'snarkjs';
 import { stableJSON } from '../src/core/canonical.js';
+import { exitAfterOutput } from '../src/lifecycle/stdio.js';
 import { checkProofFiles } from '../src/proof/lockproof.js';
 import { PROOF_FILES, ZKEY_SHA256, PTAU_BLAKE2B, PTAU_URL, PTAU_FILENAME, checkFileHash } from '../src/proof/files.js';
 
@@ -15,7 +16,7 @@ const exists = async path => { try { await access(path); return true; } catch (e
 const managed = process.connected && /^\.[\da-f-]{36}\.tmp$/.test(process.env.DEX_PROOF_SETUP_SUFFIX ?? '');
 const suffix = managed ? process.env.DEX_PROOF_SETUP_SUFFIX : `.${randomUUID()}.tmp`;
 const progress = percent => { if (managed && process.connected) process.send({ percent }); };
-const parentGone = () => process.exit(1);
+const parentGone = () => { void exitAfterOutput(1); };
 if (managed) process.once('disconnect', parentGone);
 let temporary, wroteTemporary = false;
 async function setup() {

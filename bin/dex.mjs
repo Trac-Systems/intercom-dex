@@ -45,6 +45,7 @@ import { defaultProvingKey, ensureFirstStartConfig, HUB_PASSWORD_REQUIRED } from
 import { lifecycleHandler } from '../src/lifecycle/control.js';
 import { parseStakeCommand, STAKE_HELP } from '../src/stake/cli.js';
 import { requestStop } from '../src/lifecycle/lock.js';
+import { exitAfterOutput } from '../src/lifecycle/stdio.js';
 import { validateSeller, strikeSettings } from '../src/roles/signer-strikes.js';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -57,7 +58,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   seller: { type: 'string' }, buyer: { type: 'string' }, identity: { type: 'string' },
   'passphrase-file': { type: 'string' }, journal: { type: 'string' },
 } });
-if (values.help) { console.log(STAKE_HELP); process.exit(0); }
+if (values.help) { console.log(STAKE_HELP); await exitAfterOutput(0); }
 if (!isAbsolute(values.config ?? '')) throw new Error('--config must be an absolute path');
 const command = ['fee', 'keys', 'strikes', 'signer-backup'].includes(positionals[0]) ? positionals.join(' ') : positionals[0] ?? 'run';
 const allowed = { run: ['first-launch'], setup: ['import-solana', 'import-trac-mnemonic', 'import-reset-keystore'], balances: [], withdraw: ['asset', 'amount', 'to'], export: ['out'],
@@ -77,21 +78,21 @@ if (['start', 'stop', 'status', 'logs'].includes(command)) {
       if (result.dashboard) console.log('Dashboard (private link, do not share): ' + result.dashboard);
       console.log('Logs: ' + result.logs.peer + ', ' + result.logs.trader);
     } else console.log(JSON.stringify(command === 'stop' ? await stopDex(values.config, { force: values.force === true }) : await statusDex(values.config), null, 2));
-    process.exit(0);
-  } catch (error) { console.error(error.message); process.exit(1); }
+    await exitAfterOutput(0);
+  } catch (error) { console.error(error.message); await exitAfterOutput(1); }
 }
 if (command === 'run' && !values['first-launch']) ensureFirstStartConfig(values.config);
 const config = JSON.parse(readFileSync(values.config, 'utf8'));
 if (['stake', 'rewards'].includes(command)) {
   if (config.role !== 'trader') throw new Error('Stake commands are trader only');
   const request = parseStakeCommand(positionals);
-  try { console.log(JSON.stringify(await controlCall(config, request.method, request.route, request.body), null, 2)); process.exit(0); }
-  catch (error) { console.error(JSON.stringify(error.result ?? { error: error.message }, null, 2)); process.exit(1); }
+  try { console.log(JSON.stringify(await controlCall(config, request.method, request.route, request.body), null, 2)); await exitAfterOutput(0); }
+  catch (error) { console.error(JSON.stringify(error.result ?? { error: error.message }, null, 2)); await exitAfterOutput(1); }
 }
 if (command.startsWith('signer-backup ')) {
   if (command === 'signer-backup restore') console.error(TWO_COPIES_RULE);
   const result = await signerBackupCommand(config, positionals[1], { out: values.out, from: values.from, passphraseFile: values['passphrase-file'], journal: values.journal });
-  console.log(JSON.stringify(result, null, 2)); process.exit(0);
+  console.log(JSON.stringify(result, null, 2)); await exitAfterOutput(0);
 }
 // Reject a mistyped safety switch before opening keys, connecting a peer or starting a role.
 if (config.role === 'signer') config.strikes = strikeSettings(config.strikes);
@@ -102,7 +103,7 @@ if (config.rewards !== undefined) {
   if (keys.some(k => k !== 'minWeeklyReset') || typeof min !== 'string' || !/^(0|[1-9][0-9]{0,10})$/.test(min) || BigInt(min) > 10000000000n)
     throw new Error('rewards.minWeeklyReset must be RESET base units up to 100 RESET');
 }
-let managedStop = () => process.exit(75);
+let managedStop = () => { void exitAfterOutput(75); };
 if (process.env.DEX_LIFECYCLE_ID) {
   process.on('disconnect', () => managedStop());
   process.on('message', message => { if (message.type === 'dex-stop') managedStop(); });
@@ -117,7 +118,7 @@ if (command.startsWith('strikes ')) {
   if (values.seller && values.buyer) throw new Error('Choose one buyer or seller');
   const body = clear ? validateSeller({ tracAddr: values.buyer ?? values.seller, dexKey: values.identity }) : undefined;
   console.log(JSON.stringify(await controlCall(config, clear ? 'POST' : 'GET', clear ? values.buyer ? '/buyer-strikes/clear' : '/seller-strikes/clear' : '/seller-strikes', body), null, 2));
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if (['fee set', 'fee platform'].includes(command)) {
   if (config.role !== 'service') throw new Error('Fee commands are service only');
@@ -134,18 +135,18 @@ if (['fee set', 'fee platform'].includes(command)) {
     body = { tradeFee: values['trade-fee'], signerShare: values['signer-share'] };
   }
   const result = await controlCall(config, 'POST', command === 'fee set' ? '/fee/set' : '/fee/platform', body);
-  console.log(JSON.stringify(result, null, 2)); process.exit(0);
+  console.log(JSON.stringify(result, null, 2)); await exitAfterOutput(0);
 }
 let profile;
 try { profile = resolveNetwork(config); }
-catch (error) { console.error(error.message); process.exit(1); }
+catch (error) { console.error(error.message); await exitAfterOutput(1); }
 if (command === 'setup') {
   if (locksRole) {
     if (!isAbsolute(config.dataDir ?? '')) throw new Error('Absolute locks dataDir required');
     mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
     const password = process.env[config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD'] ?? await hiddenInput('New locks keyring password: ');
     console.log(JSON.stringify(await createKeyring(join(config.dataDir, 'locks-keyring.json'), password), null, 2));
-    process.exit(0);
+    await exitAfterOutput(0);
   }
   const password = process.env[config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD'] ?? await hiddenInput('New keyring password: ');
   const tracPassword = config.trac?.passwordEnv ? process.env[config.trac.passwordEnv] ?? await hiddenInput('New Trac wallet password: ') : password;
@@ -154,19 +155,19 @@ if (command === 'setup') {
   const result = await setupWallets(config, profile, { password, tracPassword, mnemonic, resetPassword,
     importSolana: values['import-solana'], resetKeystore: values['import-reset-keystore'],
     onMnemonic: text => process.stderr.write('Back up this Trac mnemonic privately. It is shown once:\n' + text + '\n') });
-  console.log(JSON.stringify(result, null, 2)); process.exit(0);
+  console.log(JSON.stringify(result, null, 2)); await exitAfterOutput(0);
 }
 if (command === 'export') {
   const files = await exportWallets(config, { out: values.out });
-  console.log(files.join('\n')); process.exit(0);
+  console.log(files.join('\n')); await exitAfterOutput(0);
 }
 if (command === 'restore') {
-  console.log(JSON.stringify(await restoreVenue(config, { from: values.from }), null, 2)); process.exit(0);
+  console.log(JSON.stringify(await restoreVenue(config, { from: values.from }), null, 2)); await exitAfterOutput(0);
 }
 if (command === 'keys check') {
   const result = await checkKeys(config, profile, { authorityKeypair: values['authority-keypair'] });
   console.log(result.lines.map(line => `${line.ok ? 'OK' : 'PROBLEM'} ${line.label}: ${line.message}`).join('\n'));
-  process.exit(result.ok ? 0 : 1);
+  await exitAfterOutput(result.ok ? 0 : 1);
 }
 if (command === 'fee withdraw-platform') {
   if (config.role !== 'service') throw new Error('Platform withdrawal is service only');
@@ -187,18 +188,18 @@ if (command === 'fee withdraw-platform') {
       console.log(result.empty ? result.message : result.signature);
     });
   } finally { authority?.secretKey.fill(0); keys.storeKey.fill(0); keys.solanaSecret?.fill(0); }
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if (['balances', 'withdraw'].includes(command)) {
   const result = await controlCall(config, command === 'balances' ? 'GET' : 'POST', command === 'balances' ? '/wallets' : '/withdraw',
     command === 'withdraw' ? { asset: values.asset, amount: values.amount, to: values.to } : undefined);
-  console.log(JSON.stringify(result, null, 2)); process.exit(0);
+  console.log(JSON.stringify(result, null, 2)); await exitAfterOutput(0);
 }
 const log = (...a) => console.log(new Date().toISOString(), config.role, ...a);
 
 if (!['service', 'signer', 'trader', 'payout', 'market-feed', 'lock-signer', 'lock-venue'].includes(config.role)) throw new Error('Invalid role');
 if (config.role === 'trader' && !process.env[config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD'] && !process.stdin.isTTY) {
-  console.error(HUB_PASSWORD_REQUIRED); process.exit(1);
+  console.error(HUB_PASSWORD_REQUIRED); await exitAfterOutput(1);
 }
 if (config.role === 'trader' && (typeof config.proof?.zkey !== 'string' || !isAbsolute(config.proof.zkey))) {
   throw new Error('Traders require proof.zkey as an absolute path');
@@ -231,7 +232,13 @@ if (locksRole) {
   await role.start();
   if (config.control) createServer(controlHandler({ token: secretFile(config.control.tokenFile), role })).listen(config.control.port, '127.0.0.1');
   console.log('DEX_ROLE_READY ' + JSON.stringify({ role: config.role, lockKey: keys.identity.publicKey, boxKey: keys.box.publicKey }));
-  const stop = code => { role.stop(); keys.storeKey.fill(0); bridge.close(); process.exit(code); };
+  let stopping = false;
+  const stop = code => {
+    if (stopping) return;
+    stopping = true;
+    role.stop(); keys.storeKey.fill(0); bridge.close();
+    void exitAfterOutput(code);
+  };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(0));
   bridge.on('close', () => stop(75));
 } else if (config.role === 'market-feed') {
@@ -241,7 +248,7 @@ if (locksRole) {
   let stopping = false;
   const stop = async code => {
     if (stopping) return;
-    stopping = true; await runtime.close(); bridge.close(); process.exit(code);
+    stopping = true; await runtime.close(); bridge.close(); await exitAfterOutput(code);
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void stop(0); });
   bridge.on('close', () => { void stop(75); });
@@ -311,7 +318,7 @@ if (locksRole) {
     role.stakeRuntime?.stop(); role.stop(); bridge.close();
     setImmediate(async () => {
       try { await proofPreparation?.stop(); trac.close(); await wallet?.close(); }
-      finally { keys.solanaSecret?.fill(0); keys.storeKey.fill(0); process.exit(code); }
+      finally { keys.solanaSecret?.fill(0); keys.storeKey.fill(0); await exitAfterOutput(code); }
     });
   };
   managedStop = () => stop(0);
