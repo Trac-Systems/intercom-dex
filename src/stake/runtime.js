@@ -12,7 +12,7 @@ import { verifyStakeFunding } from './funding.js';
 import { requireResetGateway } from '../market/gateway-status.js';
 import { StakeTransport, STAKE_CHANNEL } from './transport.js';
 import { STAKE_PAYOUT_RATE } from './paging.js';
-import { finalizedStakeClock } from './chain.js';
+import { finalizedStakeClock, countedStakeClock } from './chain.js';
 import { StakePriceService, stakeContext } from './price-service.js';
 import { StakeCustodySigner } from './custody-signer.js';
 import { StakeClient } from './client.js';
@@ -50,7 +50,8 @@ export function paced(ms, work, { urgent = () => false, now = Date.now } = {}) {
 
 export function createStakeRuntime({ type, role, bridge, identity, box, store, solana, trac, rpc, wallet, profile, resetGatewayUrl, log }) {
   const registry = () => type === 'service' ? role.registry : role.registry.usable;
-  const clock = () => finalizedStakeClock(rpc ?? {});
+  // Time-only checks count seconds between readings; penalty and delivery evidence record a slot and read it fresh.
+  const clock = () => countedStakeClock(rpc ?? {}), freshClock = () => finalizedStakeClock(rpc ?? {});
   let price, signer, client, rewards, admission, penalty, coordinator, award;
   const rewardOffers = type === 'signer' ? new RewardOffers({ bridge, registry }) : null;
   const handle = async (method, body, from) => {
@@ -83,7 +84,7 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
       const { terms, tradeId } = verifySummon(body.summon, r, body.summon.terms.sendBy - r.params.sendWindowSec,
         { networkId: context.networkId, required: true });
       if (![terms.seller.dexKey, terms.buyer.dexKey, context.venueKey].includes(from)) throw new Error('Delivery party authorization required');
-      const observer = new DeliveryObserver({ store, context, identity, clock, verify: input => trac.verifyTransfer({
+      const observer = new DeliveryObserver({ store, context, identity, clock: freshClock, verify: input => trac.verifyTransfer({
         ...input, minAmount: input.amount, finalBefore: Number.MAX_SAFE_INTEGER, fresh: true }) });
       return observer.observe({ tradeId, txHash: body.txHash, from: terms.seller.tracAddr, to: terms.buyer.tracAddr,
         asset: terms.base.id, amount: terms.baseAmount, nonce: transferNonce(tradeId), networkId: context.networkId });
@@ -152,7 +153,7 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
     verifyFunding: args => verifyStakeFunding({ bridge, ...args }) });
   const position = p => bridge.call('dex_stake_position', p ? { position: p } : {});
   if (type === 'signer') {
-    penalty = new PenaltySigner({ store, identity, clock, position, history: stakeHistoryReader({ solana, rpc }),
+    penalty = new PenaltySigner({ store, identity, clock: freshClock, position, history: stakeHistoryReader({ solana, rpc }),
       policyFor: terms => retainedOrphanPolicy(terms, role.registry.snapshot(terms?.registryVersion)?.sellerBond,
         store.get(`stake-retained-epoch-${terms?.bond?.epochId}`), registry()?.sellerBond),
       verifyDelivery: (terms, txHash, position) => {
@@ -168,7 +169,7 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
       } });
     role.host.stakePenalty = penalty;
   }
-  if (type === 'service') coordinator = new PenaltyCoordinator({ store, registry, request, clock, position, timing: terms => PenaltySigner.prototype.timing(terms) });
+  if (type === 'service') coordinator = new PenaltyCoordinator({ store, registry, request, clock: freshClock, position, timing: terms => PenaltySigner.prototype.timing(terms) });
   if (type === 'trader') {
     const adapter = signingWallet => {
       const base = createLocksTrac({ bridge, wallet: signingWallet, profile, store, resetGatewayUrl });

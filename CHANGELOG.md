@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.74
+
+- Stake admission is far less sensitive to slow or throttled Solana readers. Traders were refused for hours with
+  "Finalized clocks unavailable or disagree" although their readers worked: every stake check read every reader again
+  (at most every 2 s), each reader had only 3 s, and one throttled public reader or a busy machine was enough to fail.
+  - After two readers agree, the trader (and every stake role) counts the seconds itself for up to 30 s instead of reading
+    again. That cuts clock reads about 15-fold, so free public readers are throttled far less.
+  - When a new reading fails, one reader within 5 s of the counted time keeps it going, for at most 5 minutes after two
+    last agreed. A single reader can only hold the time back, never move it ahead. A paused machine reads again.
+  - The first two readers are asked first and the others only when needed (after a failure, a disagreement or 1.5 s).
+    Each reader now gets 6 s instead of 3 s; a late answer only delays a deadline.
+  - Penalty and delivery-evidence steps still read the clock fresh from two agreeing readers, as before.
+- No change to trade terms, bonds, fees, the stake rules or the lock peers. Signers keep checking everything as before.
+
 ## 0.1.73
 
 - `dex status` stays small however long the trade history gets: it lists every unfinished trade plus the 50 most recent

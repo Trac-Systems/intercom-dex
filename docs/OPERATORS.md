@@ -415,6 +415,9 @@ The stake clock always needs two independent finalized readers that agree. A rol
 endpoint (`need: 1`) names its clock readers separately, for example its own endpoint plus one public endpoint:
 `"solana": { "endpoints": ["<own>"], "need": 1, "clockEndpoints": ["<own>", "https://api.mainnet-beta.solana.com"] }`.
 Only the stake clock uses `clockEndpoints`; trade reads and sends keep using `endpoints`.
+The first two clock readers are asked first; the rest only when one of those fails, disagrees or takes longer than
+1.5 s, so list your most reliable readers first. Between readings a role counts the seconds itself for up to 30 s, so it
+reads the clock about twice a minute while busy; penalty and delivery-evidence steps always read it fresh.
 
 Back up the complete encrypted data directory and keep its password or store key separately. The backup must
 include DKG state, final shares, registry snapshots, reservations, verified payments and durable decisions.
