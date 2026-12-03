@@ -546,6 +546,7 @@ export class Trader {
         this.eligibleOnline(quote, offer.pair).filter(s => !exclude.includes(s.dexKey)).length < reg.params.k + 1) throw new Error('Not enough signers online');
     const taker = await this.#participant(now + reg.params.sendWindowSec);
     const buyerReason = buyerCapabilityReason(this.registry.usable, offer.side === 'sell' ? taker : offer.maker, now);
+    if (buyerReason && offer.side === 'buy') throw stakeError('bond_buyer_outdated', {});
     if (buyerReason) throw new Error(buyerReason);
     const draft = buildDraft({ offer, baseAmount: amount, maker: offer.maker, taker, registry: reg,
       sendBy: now + reg.params.sendWindowSec, refundAfter: now + reg.params.refundSec, mint: this.mint, platformCollector: this.platformCollector });

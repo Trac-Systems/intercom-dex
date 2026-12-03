@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { registryPair, quoteAmount } from '../market/assets.js';
 import { stakeError, errorDetails } from './errors.js';
+import { buyerCapabilityReason } from './prevention.js';
 import { formatAmount } from './status.js';
 
 const requestSchema = z.object({ pair: z.string(), side: z.enum(['buy', 'sell']),
@@ -18,6 +19,8 @@ export function previewBond(role, input, now) {
       throw stakeError('bond_setup_unavailable', { retrySec: 60 });
     // A buy ticket needs a real seller; its own optional buyer stake cannot cover the counterparty.
     if (args.side === 'buy' && !offer) throw stakeError('bond_setup_unavailable', { retrySec: 60 });
+    // A bid from an app without a stake receiving key cannot take a bonded sale, whatever the seller's own stake.
+    if (args.side === 'sell' && offer && buyerCapabilityReason(registry, offer.maker, now)) throw stakeError('bond_buyer_outdated', {});
     const price = offer?.price ?? args.price;
     if (!price || args.price && offer && args.price !== offer.price) throw stakeError('bond_price_unavailable', { retrySec: 60 });
     const terms = { seller: args.side === 'sell' ? me : offer.maker,
@@ -34,7 +37,7 @@ export function previewBond(role, input, now) {
     const age = admission?.checkAge && me ? admission.checkAge(me, now) : -Infinity, renewing = args.side === 'sell' && !!admission?.ensure && age > 30;
     if (renewing) try { void admission.ensure(30, now)?.catch?.(() => {}); } catch {}
     // Only an expired check reads as "being refreshed"; with none at all the page keeps saying the signers have not confirmed.
-    if (renewing && Number.isFinite(age) && ['bond_setup_unavailable', 'bond_stale'].includes(error.message)) return stakeError('bond_stale', { retrySec: 10 }).result;
+    if (renewing && Number.isFinite(age) && error.message === 'bond_stale') return stakeError('bond_stale', { retrySec: 10 }).result;
     const code = Object.hasOwn(errorDetails, error.message) && ['bond_not_reserved', 'bond_required', 'bond_price_unavailable', 'bond_setup_unavailable', 'bond_stale'].includes(error.message)
       ? error.message : 'bond_setup_unavailable';
     return stakeError(code, ['bond_price_unavailable', 'bond_setup_unavailable', 'bond_stale'].includes(code) ? { retrySec: code === 'bond_stale' ? 10 : 60 } : {}).result;

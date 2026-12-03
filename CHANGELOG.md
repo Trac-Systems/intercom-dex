@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.77
+
+- Fix: selling into a buy offer from an app too old for staked sales (no stake receiving key, for example 0.1.41) was
+  refused with "Stake check is being refreshed" or "the signers have not confirmed your stake yet", although the
+  seller's own stake was fine. The sale preview and the sale itself now say that the bid's buyer app is too old
+  (`bond_buyer_outdated`), and "being refreshed" appears only for a stake check that really expired.
+- Venues no longer list such bids while sales are staked (they cannot be filled by anyone).
+- No change to signers, trade terms, bonds or the stake rules.
+
 ## 0.1.76
 
 - Fix: a stake signer that missed one of a seller's stake steps (a funding, withdrawal, release or collection) was never

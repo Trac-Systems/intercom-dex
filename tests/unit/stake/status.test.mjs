@@ -96,7 +96,7 @@ test('stake requests have action-specific amount validation and a fixed error se
   assert.equal(stakeRequestSchema.parse({ action: 'withdraw' }).action, 'withdraw');
   assert.equal(stakeRequestSchema.parse({ action: 'deposit', amount: '0.00000001' }).amount, '0.00000001');
   assert.equal(rewardsRequestSchema.safeParse({ action: 'payout' }).success, false);
-  assert.equal(Object.keys(errorDetails).length, 14);
+  assert.equal(Object.keys(errorDetails).length, 15);
   const e = stakeError('bond_setup_unavailable', { retrySec: 60 }); assert.equal(e.result.ok, false); assert.match(e.message, /moved no money/);
   const unknown = stakeError('bond_pending', { etaSec: 60 }, { pending: true, operationId: h,
     money: [{ asset: 'RESET', amount: '1', direction: 'outgoing', state: 'unknown' }] });

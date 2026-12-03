@@ -357,6 +357,7 @@ money may have moved. Only a proven unsent request says no money moved.
 | `bond_price_unavailable` | `retrySec` |
 | `bond_fee_tnk` | `need,have` |
 | `bond_setup_unavailable` | `retrySec` |
+| `bond_buyer_outdated` | none |
 | `bond_cooldown` | `availableAt` |
 | `bond_reserved` | `reserved,tradeIds` |
 | `bond_expiring` | `expiresAt` |

@@ -60,7 +60,7 @@ export const bondView = b => (b ? { reset: amount(b.payoutReset, 'RESET'), usd: 
 // ticket and the take of a buy offer, buy for the take of a sell offer, which shows the seller's bond). Null while the
 // venue does not bond sales; otherwise the amount, or the core's refusal code and when to ask again. While the venue
 // drains, the core refuses every new bonded sale (as bond_setup_unavailable); the page says why (venue_draining).
-export const BOND_REFUSALS = ['bond_not_reserved', 'bond_required', 'bond_stale', 'bond_price_unavailable', 'bond_setup_unavailable'];
+export const BOND_REFUSALS = ['bond_not_reserved', 'bond_required', 'bond_stale', 'bond_price_unavailable', 'bond_setup_unavailable', 'bond_buyer_outdated'];
 export const draining = reg => reg?.sellerBond?.acceptNew === false;
 export function saleBond(role, input, now) {
   const reg = role.registry.usable;

@@ -86,6 +86,6 @@ export function armBonds(fx, { now = Math.floor(Date.now() / 1000), pieces } = {
   fx.role.registry = { ...fx.role.registry, usable: v.registry, current: v.registry, snapshot: () => v.registry };
   fx.role.stakeRuntime = v.runtime;
   // Where sales are bonded, other traders announce their offers with their receiving key (Trader #participant).
-  for (const [id, seen] of fx.role.offers) if (seen.offer.maker.dexKey !== fx.role.me.dexKey) fx.role.offers.set(id, { ...seen, offer: { ...seen.offer, maker: { ...seen.offer.maker, boxKey: 'b2'.repeat(32) } } });
+  for (const [id, seen] of fx.role.offers) if (seen.offer.maker.dexKey !== fx.role.me.dexKey) fx.role.offers.set(id, { ...seen, offer: { ...seen.offer, maker: { ...seen.offer.maker, boxKey: 'b2'.repeat(32), stakeVersion: 1 } } });
   return v;
 }

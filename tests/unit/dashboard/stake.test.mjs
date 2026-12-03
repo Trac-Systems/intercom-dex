@@ -196,7 +196,8 @@ test('sale bond: the exact bond the core would sign (role.bondPreview), its refu
   const stale = { reset: null, usd: null, refused: 'bond_stale', retrySec: 60 };
   assert.deepEqual(saleBondText(stale), { ok: false, label: 'Bond', value: '—', status: 'refreshing', text: 'Stake check is being refreshed, try again in 60 s.' });
   const refused = code => saleBondText({ reset: null, usd: null, refused: code, retrySec: 30 });
-  for (const code of BOND_REFUSALS) { const t = refused(code); assert.equal(t.ok, false); assert.equal(t.status, code === 'bond_stale' ? 'refreshing' : 'not covered'); plainOnly(t.text); }
+  for (const code of BOND_REFUSALS) { const t = refused(code); assert.equal(t.ok, false); assert.equal(t.status, code === 'bond_stale' ? 'refreshing' : code === 'bond_buyer_outdated' ? 'buyer outdated' : 'not covered'); plainOnly(t.text); }
+  assert.match(refused('bond_buyer_outdated').text, /buyer runs an app too old for staked sales\. Your own app and stake are fine/);
   assert.equal(refused('bond_stale').text, 'Stake check is being refreshed, try again in 30 s.');
   assert.match(refused('bond_price_unavailable').text, /no fresh RESET price/);
   assert.match(refused('bond_setup_unavailable').text, /signers have not confirmed your stake yet/);

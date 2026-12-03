@@ -1,4 +1,4 @@
-import { stakeAdmissionRequired } from '../stake/prevention.js';
+import { stakeAdmissionRequired, buyerCapabilityReason } from '../stake/prevention.js';
 import { validatePolicyTransition, earlierActivationNotice } from '../stake/settings.js';
 import { buildRegistry } from '../core/registry.js';
 import { tradeId as termsTradeId, transferNonce, validateTerms } from '../core/terms.js';
@@ -272,11 +272,16 @@ export class Service {
     const listedByPair = new Map(pairs.map(p => [p.pair,
       bookByPair.get(p.pair)
         .filter(o => {
-          const covered = o.side !== 'sell' || !stakeAdmissionRequired(this.registry, now) || !!this.stakeRuntime?.admission.covered(o, now);
+          // While sales are bonded a bid can only be filled by a buyer app that publishes a stake receiving key; a bid
+          // from an older app (12-03: 0.1.41, the only RESET bid) refused every seller, so it is not listed.
+          const covered = o.side === 'sell'
+            ? !stakeAdmissionRequired(this.registry, now) || !!this.stakeRuntime?.admission.covered(o, now)
+            : !buyerCapabilityReason(this.registry, o.maker, now);
           if (covered === (this.stakeHidden ??= new Set()).has(o.offerId)) {
             if (covered) this.stakeHidden.delete(o.offerId); else this.stakeHidden.add(o.offerId);
-            this.log(covered ? 'offer covered by stake again' : 'offer hidden, stake does not cover it', p.pair, o.offerId.slice(0, 12), o.maker.tracAddr,
-              covered ? '' : JSON.stringify(this.stakeRuntime?.admission.coverage(o, now) ?? 'no stake runtime'));
+            this.log(covered ? 'offer covered by stake again' : o.side === 'sell' ? 'offer hidden, stake does not cover it'
+              : 'offer hidden, buyer app too old for bonded sales', p.pair, o.offerId.slice(0, 12), o.maker.tracAddr,
+              covered ? '' : o.side === 'sell' ? JSON.stringify(this.stakeRuntime?.admission.coverage(o, now) ?? 'no stake runtime') : `software ${o.software}`);
           }
           return covered;
         })]));

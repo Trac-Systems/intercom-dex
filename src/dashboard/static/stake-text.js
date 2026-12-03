@@ -131,9 +131,10 @@ const REFUSED = {
   bond_stale: sec => `Stake check is being refreshed, try again in ${sec ?? 60} s.`,
   bond_price_unavailable: () => 'No bond right now: there is no fresh RESET price. Try again in a minute.',
   bond_setup_unavailable: () => 'No bond right now: the signers have not confirmed your stake yet. Try again in a minute.',
+  bond_buyer_outdated: () => 'This bid cannot be filled: the buyer runs an app too old for staked sales. Your own app and stake are fine.',
   venue_draining: () => 'No new sales for now: the venue is moving stakes to new signers. Your stake stays as it is.',
 };
-const REFUSED_STATUS = { venue_draining: 'no new sales', bond_stale: 'refreshing' };
+const REFUSED_STATUS = { venue_draining: 'no new sales', bond_stale: 'refreshing', bond_buyer_outdated: 'buyer outdated' };
 export function saleBondText(b) {
   if (!b) return null;
   if (b.refused) return { ok: false, label: 'Bond', value: '—', status: REFUSED_STATUS[b.refused] ?? 'not covered', text: REFUSED[b.refused](b.retrySec) };
