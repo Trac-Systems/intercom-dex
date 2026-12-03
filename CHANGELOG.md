@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.75
+
+- Fix: selling into a buy offer could be refused with "No bond right now: the signers have not confirmed your stake
+  yet" although the stake was active. A trader without its own sell offer renewed its signed stake check only once a
+  minute, a check is usable for 60 s, and one failed renewal left it expired for the next minute. A sale into a bid now
+  renews the check first when it is older than 30 s; the bond preview renews it in the background and says "Stake check
+  is being refreshed" instead.
+- The trader log now says why a stake check failed ("stake admission failed"), naming each signer that refused or did
+  not answer, once per new reason and at most every five minutes.
+- No change to signers, venue, trade terms, bonds or the stake rules.
+
 ## 0.1.74
 
 - Stake admission is far less sensitive to slow or throttled Solana readers. Traders were refused for hours with

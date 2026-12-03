@@ -29,8 +29,14 @@ export function previewBond(role, input, now) {
       formatted: { targetReset: formatAmount(bond.targetReset, 8), payoutReset: formatAmount(bond.payoutReset, 8), payoutUsd: formatAmount(bond.payoutUsd, 6) } };
   } catch (error) {
     if (error.result) return error.result;
-    const code = Object.hasOwn(errorDetails, error.message) && ['bond_not_reserved', 'bond_required', 'bond_price_unavailable', 'bond_setup_unavailable'].includes(error.message)
+    // A missing or expired own stake check is renewed in the background; the page asks again shortly.
+    const admission = role.stakeRuntime?.admission, me = role.me?.dexKey;
+    const age = admission?.checkAge && me ? admission.checkAge(me, now) : -Infinity, renewing = args.side === 'sell' && !!admission?.ensure && age > 30;
+    if (renewing) try { void admission.ensure(30, now)?.catch?.(() => {}); } catch {}
+    // Only an expired check reads as "being refreshed"; with none at all the page keeps saying the signers have not confirmed.
+    if (renewing && Number.isFinite(age) && ['bond_setup_unavailable', 'bond_stale'].includes(error.message)) return stakeError('bond_stale', { retrySec: 10 }).result;
+    const code = Object.hasOwn(errorDetails, error.message) && ['bond_not_reserved', 'bond_required', 'bond_price_unavailable', 'bond_setup_unavailable', 'bond_stale'].includes(error.message)
       ? error.message : 'bond_setup_unavailable';
-    return stakeError(code, ['bond_price_unavailable', 'bond_setup_unavailable'].includes(code) ? { retrySec: 60 } : {}).result;
+    return stakeError(code, ['bond_price_unavailable', 'bond_setup_unavailable', 'bond_stale'].includes(code) ? { retrySec: code === 'bond_stale' ? 10 : 60 } : {}).result;
   }
 }

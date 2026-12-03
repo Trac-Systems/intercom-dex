@@ -525,6 +525,9 @@ export class Trader {
   }
 
   async #takeOffer(offerId, baseAmount, price) {
+    // A sale into a bid needs a recent signed stake check; renew it first when it is old (shared, bounded).
+    if (this.offers.get(offerId)?.offer.side === 'buy' && stakeAdmissionRequired(this.registry.usable, nowSec()))
+      await this.stakeRuntime?.admission?.ensure?.(30);
     const seen = this.offers.get(offerId), reg = seen && this.registry.snapshot(seen.offer.registryVersion), now = nowSec();
     if (!seen) throw new Error(STALE_OFFER_MESSAGE);
     if (seen.offer.maker.dexKey === this.identity.publicKey) throw new Error('Own offer');

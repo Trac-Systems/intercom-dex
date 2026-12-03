@@ -43,10 +43,33 @@ export class StakeAdmission {
         } catch (error) {
           // A failed read keeps a check that is still usable; prepareBond refuses it once it is too old.
           if (!this.cache.has(owner.dexKey)) this.failures = (this.failures ?? 0) + 1;
-          this.lastFailure = String(error?.message ?? error).slice(0, 200);
+          // Name each signer's refusal: a trader could not see why admission never succeeded (r2rlabs 12-03).
+          const refusals = results.flatMap((r, i) => r.status === 'rejected'
+            ? [`${c.epoch.members[i].dexKey.slice(0, 8)}: ${String(r.reason?.message ?? r.reason).slice(0, 120)}`] : []);
+          this.lastFailure = `${String(error?.message ?? error).slice(0, 120)} (${results.length - refusals.length} of ${results.length} signers answered${
+            refusals.length ? '; ' + refusals.join('; ') : ''})`.slice(0, 600);
+          this.onFailure?.(this.lastFailure);
         }
       }));
     }
+  }
+  // Seconds since the signed stake check for `dexKey`, Infinity without one.
+  checkAge(dexKey, now) {
+    const at = this.cache.get(dexKey)?.inventoryCertificate?.[0]?.fact?.body?.at;
+    return Number.isSafeInteger(at) ? now - at : Infinity;
+  }
+  // A trader without its own sell offer renews its check only once a minute, and a check is usable for 60 s, so a sale
+  // into a bid often found it expired ("the signers have not confirmed your stake yet", 12-03). A sale or a bond preview
+  // now renews it first when it is older than `maxAgeSec`; callers share one renewal, at most one every 5 s.
+  ensure(maxAgeSec = 30, now = Math.floor(Date.now() / 1000)) {
+    const self = this.role?.me?.dexKey;
+    if (!this.trader || !self || this.checkAge(self, now) <= maxAgeSec) return Promise.resolve();
+    if (this.ensuring) return this.ensuring;
+    if (Date.now() - (this.ensuredAt ?? 0) < 5000) return Promise.resolve();
+    this.ensuredAt = Date.now();
+    this.ensuring = this.refresh().catch(error => { this.lastFailure = String(error?.message ?? error).slice(0, 200); this.onFailure?.(this.lastFailure); })
+      .finally(() => { this.ensuring = null; });
+    return this.ensuring;
   }
   propose(terms, now, historyFromSlot = terms.bond?.historyFromSlot ?? 0) {
     const cached = this.cache.get(terms.seller.dexKey);

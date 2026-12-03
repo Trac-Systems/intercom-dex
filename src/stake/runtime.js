@@ -144,6 +144,14 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
   price = new StakePriceService({ store, identity, registry, clock, solana, trac, request, venue: type === 'service',
     snapshot: version => type === 'service' ? role.registries.get(version) : role.registry.snapshot(version) });
   admission = new StakeAdmission({ store, identity, registry, price, clock, request, role, trader: type === 'trader' });
+  if (type === 'trader') {
+    // Log why a stake check failed: once per new reason, and again at most every five minutes.
+    let logged = '', loggedAt = 0;
+    admission.onFailure = reason => {
+      if (reason === logged && Date.now() - loggedAt < 300000) return;
+      logged = reason; loggedAt = Date.now(); log('stake admission failed', reason);
+    };
+  }
   if (role.host) role.host.stakeAdmission = admission;
   if (['service', 'signer'].includes(type)) rewards = new RewardCheckpoints({ store, identity, registry, price, clock,
     blockClock: new Clock({ bridge }), request, venue: type === 'service',
