@@ -14,6 +14,7 @@ import { memoryStore, registryPolicy } from '../unit/stake/helpers.mjs';
 import { tracAddress, fixture as tradeFixture } from '../unit/core/helpers.mjs';
 import { stakeContext } from '../../src/stake/price-service.js';
 import { verifyCertificate, factDigest } from '../../src/stake/certificates.js';
+import { verifyCheckpointInventory } from '../../src/stake/reward-inventory.js';
 import { sha256Hex, stableJSON } from '../../src/core/canonical.js';
 import { DEX_POW_BITS } from '../../peer/features/dex-transport.js';
 import { powWorker } from '../../peer/features/sidechannel/pow-client.js';
@@ -64,7 +65,7 @@ for (const n of [venue, ...signers]) {
   n.checkpoint = checkpoint(n);
   n.transport = transport(n, async (method, body, from) => {
     if (method === 'status' || method === 'admissionInventory') return body;
-    if (method === 'rewardVote') voteAt.push({ signer: n.identity.publicKey, ageSec: at() - body.at });
+    if (['rewardVote', 'rewardCheckpointVote'].includes(method)) voteAt.push({ signer: n.identity.publicKey, ageSec: at() - body.at });
     try {
       return await n.checkpoint.handle(method, body, from);
     } catch (e) { errors.push({ method, error: e.message }); throw e; }
@@ -90,8 +91,11 @@ try {
   before = [trader, feed].map(inbound); publicBefore = venue.sc.publicSend.stats(); frameStart = net.frames.length; logicalStart = logical.length; begin = performance.now();
   const archive = await payout.transport.request(venue.identity.publicKey, 'rewardBlock', { height }, 60000);
   result.checkpointMs = Math.round(performance.now() - begin); assert.ok(result.checkpointMs < 60000);
-  for (const kind of ['inventory', 'book', 'price']) assert.equal(verifyCertificate(archive.headCertificate, context, 'reward-head').body[kind + 'Digest'], factDigest(verifyCertificate(archive[kind + 'Certificate'], context, kind)));
-  const inventory = verifyCertificate(archive.inventoryCertificate, context, 'inventory').body;
+  const head = verifyCertificate(archive.headCertificate, context, 'reward-head').body;
+  for (const kind of ['book', 'price']) assert.equal(head[kind + 'Digest'], factDigest(verifyCertificate(archive[kind + 'Certificate'], context, kind)));
+  const { fact: inventoryFact } = verifyCheckpointInventory(archive, context, [], head);
+  assert.equal(head.inventoryDigest, factDigest(inventoryFact));
+  const inventory = inventoryFact.body;
   assert.equal(inventory.accounts.reduce((sum, a) => sum + a.pieces.length, 0), pieces);
   const weightInput = { inventory, book: archive.bookCertificate[0].fact.body, price: archive.priceCertificate[0].fact.body, settings: policy.economics.active.settings };
   {

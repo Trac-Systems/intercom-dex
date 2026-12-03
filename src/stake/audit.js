@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { sha256Hex, stableJSON } from '../core/canonical.js';
-import { settingsSchema } from './settings.js';
+import { settingsSchema, policyId } from './settings.js';
 import { verifyCertificate, factDigest } from './certificates.js';
 import { rewardWeights, verifyRewardSummary } from './rewards.js';
+import { verifyCheckpointInventory } from './reward-inventory.js';
 
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const hex = z.string().regex(/^[0-9a-f]{64}$(?![\s\S])/);
@@ -13,15 +14,19 @@ const blockSchema = z.object({ height: uint, blockHash: hex, previousHash: hex, 
 // effective signed settings, confirmed pool balance and unpaid liabilities (including payouts/forfeits).
 // A signature authenticates the publisher; this check also reproduces the block's arithmetic and facts.
 export function auditRewardBlock({ summary, payoutKey, context, block, settings, poolBalance, unpaidBefore,
-  inventoryCertificate, bookCertificate, priceCertificate }) {
+  inventoryCertificate, inventoryProof, retainedContexts = [], headCertificate, bookCertificate, priceCertificate }) {
   if (!verifyRewardSummary(summary, payoutKey)) throw new Error('Invalid reward summary signature');
   const head = blockSchema.parse(block), policy = settingsSchema.parse(settings);
   units.parse(poolBalance); units.parse(unpaidBefore);
-  const inventory = verifyCertificate(inventoryCertificate, context, 'inventory'),
+  const certified = headCertificate ? verifyCertificate(headCertificate, context, 'reward-head').body : {};
+  const { fact: inventory } = verifyCheckpointInventory({ inventoryCertificate, inventoryProof }, context, retainedContexts, certified),
     book = verifyCertificate(bookCertificate, context, 'book'), price = verifyCertificate(priceCertificate, context, 'price');
   const weights = rewardWeights({ inventory: inventory.body, book: book.body, price: price.body, settings: policy });
   if (inventory.body.height !== head.height || inventory.body.blockHash !== head.blockHash) throw new Error('Wrong audited reward block');
   const inventoryDigest = factDigest(inventory), bookDigest = factDigest(book), priceDigest = factDigest(price);
+  if (headCertificate && (Object.keys(head).some(field => head[field] !== certified[field]) || certified.policyId !== policyId(policy) ||
+      certified.inventoryDigest !== inventoryDigest || certified.bookDigest !== bookDigest || certified.priceDigest !== priceDigest))
+    throw new Error('Reward head does not bind its source facts');
   const inputHash = sha256Hex(stableJSON({ ...head, settings: policy, poolBalance,
     inventory: inventoryDigest, book: bookDigest, price: priceDigest }));
   const height = BigInt(head.height), daily = BigInt(policy.rewards.dailyReset);

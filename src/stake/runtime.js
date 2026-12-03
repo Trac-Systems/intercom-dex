@@ -127,7 +127,7 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
     return key === current.venueKey || key === current.rewardService?.dexKey || policies.some(p =>
       p?.networkId === current.networkId && p?.venueKey === current.venueKey && p.epoch?.members.some(m => m.dexKey === key));
   };
-  const transport = new StakeTransport({ bridge, identity, handle, allowPagingPeer,
+  const transport = new StakeTransport({ bridge, identity, handle, allowPagingPeer, log: type === 'signer' ? log : undefined,
     // Payout retains its existing 64 kB/s receive limit alongside public traffic.
     pageRate: to => to === registry()?.sellerBond?.rewardService?.dexKey ? STAKE_PAYOUT_RATE : 0 });
   // Nested quorum rounds plus the rate-limited archive may outlast one RPC.
@@ -153,7 +153,7 @@ export function createStakeRuntime({ type, role, bridge, identity, box, store, s
     };
   }
   if (role.host) role.host.stakeAdmission = admission;
-  if (['service', 'signer'].includes(type)) rewards = new RewardCheckpoints({ store, identity, registry, price, clock,
+  if (['service', 'signer'].includes(type)) rewards = new RewardCheckpoints({ store, identity, registry, price, clock, log,
     blockClock: new Clock({ bridge }), request, venue: type === 'service',
     offers: () => type === 'service' ? [...(role.rewardOffersByPair?.values() ?? [])].flat() : rewardOffers.snapshot(),
     balances: address => trac.balances(address) });

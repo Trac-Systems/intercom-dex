@@ -3,50 +3,140 @@ import assert from 'node:assert/strict';
 import { RewardCheckpoints } from '../../../src/stake/reward-checkpoints.js';
 import { PayoutRole } from '../../../src/roles/payout-runtime.js';
 import { EventEmitter } from 'node:events';
-import { memoryStore, registryPolicy, secrets } from './helpers.mjs';
+import { memoryStore, policy as signPolicy, registryPolicy, secrets } from './helpers.mjs';
 import { tracAddress, fixture as tradeFixture } from '../core/helpers.mjs';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { verifyCertificate, factDigest, signFact } from '../../../src/stake/certificates.js';
 import { stakeContext } from '../../../src/stake/price-service.js';
+import { inventoryFact, inventoryProofDigest, verifyCheckpointInventory } from '../../../src/stake/reward-inventory.js';
+import { RewardLedger, rewardWeights } from '../../../src/stake/rewards.js';
+import { auditRewardBlock } from '../../../src/stake/audit.js';
 const h = n => n.toString(16).padStart(64, '0');
 const venueSecret = new Uint8Array(32).fill(8), payoutSecret = new Uint8Array(32).fill(9);
 const key = secret => Buffer.from(ed25519.getPublicKey(secret)).toString('hex');
-async function fixture() {
+const certificate = (context, kind, body) => secrets.slice(0, 3).map(secret =>
+  signFact({ ...inventoryFact(context, body), kind }, secret));
+const inventoryAt = (block, context) => verifyCheckpointInventory(block, context, [], block.headCertificate[0].fact.body).fact;
+async function fixture({ payAll = false } = {}) {
   const policy = registryPolicy({ networkId: 1, venueKey: key(venueSecret), epochId: h(8) });
   policy.rewardService = { dexKey: key(payoutSecret), tracAddr: tracAddress(h(4)) };
+  if (payAll) {
+    const settings = policy.economics.active.settings;
+    settings.rewards.payoutMinReset = '1';
+    policy.economics.active = signPolicy(settings, 100, { networkId: 1, venueKey: policy.venueKey, epochId: policy.epoch.id });
+  }
   const registry = { ...tradeFixture().registry, sellerBond: policy }, context = stakeContext(registry), owner = tracAddress(h(3));
   let height = 0, now = 4000, offers = [], awards = [];
   const clock = async () => ({ at: now }), blockClock = { counted: async () => height, hash: async n => h(n + 100) };
   const price = { handle: async () => ({}), import: async () => ({ numerator: '2000000000', denominator: '1' }) };
   const stores = secrets.map(() => memoryStore());
-  for (const store of stores) store.put('stake-ledger-test', { pieces: { [h(9)]: { unitId: h(9), generation: 0, state: 'free',
-    descriptor: { networkId: 1, venueKey: context.venueKey, epochId: context.epoch.id, owner: { tracAddr: owner }, principalReset: '25000', purpose: 'seller' } } } });
+  const piece = (id, address, { absent = [], state = 'free' } = {}) => {
+    for (const [i, store] of stores.entries()) if (!absent.includes(i)) {
+      const ledger = store.get('stake-ledger-test') ?? { pieces: {} };
+      ledger.pieces[h(id)] = { unitId: h(id), generation: 0, state,
+        descriptor: { networkId: 1, venueKey: context.venueKey, epochId: context.epoch.id, owner: { tracAddr: address }, principalReset: '25000', purpose: 'seller' } };
+      store.put('stake-ledger-test', ledger);
+    }
+  };
+  piece(9, owner);
   const signers = secrets.map((secretKey, i) => new RewardCheckpoints({ store: stores[i], identity: { publicKey: key(secretKey), secretKey },
     registry: () => registry, clock, blockClock, price, offers: () => offers, balances: async () => ({ RESET: '1000000000', TNK: '1000000000', feeTnk: '1' }) }));
+  const venueLogs = [];
   const store = memoryStore(), venue = new RewardCheckpoints({ store, identity: { publicKey: context.venueKey, secretKey: venueSecret },
     registry: () => registry, clock, blockClock, price, venue: true, offers: () => offers,
+    log: (message, detail) => venueLogs.push({ message, ...JSON.parse(detail) }),
     request: (to, method, body) => signers[context.epoch.members.findIndex(m => m.dexKey === to)].handle(method, body, context.venueKey) });
   const observe = () => Promise.all([venue, ...signers].map(s => s.observe()));
   await observe(); height = 1; now += 5; await observe();
-  return { registry, context, owner, venue, signers, stores, blockClock, setHeight: async n => { height = n; now += 5; await observe(); },
+  return { registry, context, owner, venue, venueLogs, signers, stores, blockClock, piece, setHeight: async n => { height = n; now += 5; await observe(); },
     setOffers: o => { offers = o; }, setAwards: rows => { awards = rows; }, request: (method, body) => method === 'penaltyAwards' ? { after: body.after, through: awards.length, total: awards.length, awards: awards.slice(body.after) } : venue.handle(method, body, policy.rewardService.dexKey) };
 }
 test('real checkpoint roles agree on durable inventory and bind all components to one original head', async () => {
   const f = await fixture(), block = await f.request('rewardBlock', { height: 1 });
   const head = verifyCertificate(block.headCertificate, f.context, 'reward-head').body;
-  for (const kind of ['inventory', 'book', 'price']) assert.equal(head[kind + 'Digest'], factDigest(verifyCertificate(block[kind + 'Certificate'], f.context, kind)));
-  assert.equal(verifyCertificate(block.inventoryCertificate, f.context, 'inventory').body.accounts[0].pieces[0].principalReset, '25000');
+  for (const kind of ['book', 'price']) assert.equal(head[kind + 'Digest'], factDigest(verifyCertificate(block[kind + 'Certificate'], f.context, kind)));
+  const inventory = inventoryAt(block, f.context);
+  assert.equal(head.inventoryDigest, factDigest(inventory));
+  assert.equal(inventory.body.accounts[0].pieces[0].principalReset, '25000');
+  assert.equal(f.venueLogs.length, 0);
   await f.setHeight(2);
   assert.deepEqual(await f.request('rewardBlock', { height: 1 }), block, 'historical retrieval returns the saved checkpoint');
   await assert.rejects(f.request('rewardBlock', { height: 3 }), /Current counted/);
   f.setOffers([]); await f.setHeight(3); assert.ok(await f.request('rewardBlock', { height: 3 }));
   await assert.rejects(f.venue.handle('rewardBlock', { height: 2 }, h(90)), /Configured/);
 });
-test('one missing signer can be tolerated; three current matching original views are required', async () => {
-  const f = await fixture(); f.stores[3].put('stake-ledger-test', { pieces: {} });
-  assert.ok(await f.request('rewardBlock', { height: 1 }));
-  f.stores[2].put('stake-ledger-test', { pieces: {} }); await f.setHeight(2);
-  await assert.rejects(f.request('rewardBlock', { height: 2 }), /Three matching/);
+test('four split ledgers accrue and pay the pieces each held by three members, leaving a two-member piece out', async () => {
+  const f = await fixture({ payAll: true }), buyer = tracAddress(h(40)), omitted = tracAddress(h(41));
+  const sevenAccounts = Array.from({ length: 7 }, (_, i) => tracAddress(h(50 + i)));
+  f.piece(10, f.owner, { absent: [0] });
+  f.piece(11, buyer, { absent: [1], state: 'withdrawing' });
+  f.piece(12, buyer);
+  sevenAccounts.forEach((address, i) => f.piece(20 + i, address, { absent: [3] }));
+  f.piece(27, omitted, { absent: [0, 3] });
+  const store = memoryStore(); store.put('registry-current', f.registry);
+  const sent = [], logs = [], payout = new PayoutRole({ bridge: new EventEmitter(), store, blockClock: f.blockClock, serviceKey: f.context.venueKey,
+    identity: { publicKey: key(payoutSecret), secretKey: payoutSecret }, address: f.registry.sellerBond.rewardService.tracAddr, now: () => 5000,
+    log: (message, detail) => logs.push({ message, ...JSON.parse(detail) }), adapter: {
+      pool: async () => ({ confirmed: true, RESET: '500000000', TNK: '3', feeTnk: '3' }),
+      prepare: async p => ({ txHash: p.nonce, bytes: 'prepared', amount: p.amount, to: p.to, nonce: p.nonce, feeTnk: '3' }),
+      sendPrepared: async p => sent.push(p), outcome: async p => ({ confirmed: true, txHash: p.txHash, amount: p.amount, to: p.to }),
+    } });
+  payout.stakeRuntime = { request: (_to, method, body) => f.request(method, body) };
+  await payout.tick(); await f.setHeight(2); await payout.tick();
+  const archive = await f.request('rewardBlock', { height: 2 }), inventory = inventoryAt(archive, f.context).body;
+  assert.deepEqual(inventory.accounts.flatMap(a => a.pieces.map(p => p.unitId)).sort(), [9, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26].map(h));
+  for (const [i, member] of f.context.epoch.members.entries()) {
+    const { fact } = archive.inventoryProof[0].votes.find(v => v.from === member.dexKey);
+    const ids = fact.body.accounts.flatMap(a => a.pieces.map(p => p.unitId)).sort();
+    assert.deepEqual(ids, Object.keys(f.stores[i].get('stake-ledger-test').pieces).sort());
+    assert.equal(f.stores[i].get(`stake-reward-votes-${f.context.epoch.id}-2`).votes.inventory, undefined);
+  }
+  const allocations = payout.status().summary.body.allocations;
+  assert.equal(allocations.length, 9); assert.ok(allocations.every(a => BigInt(a.amount) > 0n));
+  assert.ok(!allocations.some(a => a.address === omitted));
+  assert.equal(payout.status().summary.body.weights.find(a => a.address === buyer).eligibleReset, '25000');
+  for (let i = 0; i < allocations.length * 2; i++) await payout.tick();
+  assert.deepEqual(sent.map(p => ({ address: p.to, amount: p.amount })).sort((a, b) => a.address.localeCompare(b.address)), allocations);
+  assert.equal(logs.filter(l => l.message === 'reward payment confirmed').length, 9);
+  assert.equal(f.venueLogs.length, 1);
+  const checkpoints = logs.filter(l => l.message === 'reward checkpoint recorded');
+  assert.equal(checkpoints.length, 1); assert.equal(checkpoints[0].omittedAccounts, 1); assert.equal(checkpoints[0].omittedPieces, 1);
+  assert.deepEqual(checkpoints[0].members, f.venueLogs[0].members);
+  assert.deepEqual(f.context.epoch.members.map(m => checkpoints[0].members.find(row => row.dexKeyPrefix === m.dexKey.slice(0, 4)).missingPieces), [1, 1, 0, 7]);
+});
+
+test('even a signed checkpoint head cannot pay disputed states or use only two original observations', async () => {
+  const f = await fixture(), disputed = tracAddress(h(42));
+  f.piece(10, disputed, { absent: [2, 3] });
+  f.piece(10, disputed, { absent: [0, 1], state: 'withdrawing' });
+  await f.setHeight(2);
+  const block = await f.request('rewardBlock', { height: 2 }), head = block.headCertificate[0].fact.body;
+  const settings = f.registry.sellerBond.economics.active.settings, poolBalance = '500000000';
+  const ledger = new RewardLedger({ store: memoryStore(), context: f.context, identity: { secretKey: payoutSecret } });
+  const pay = changes => ledger.accrue({ ...block, settings, poolBalance, ...changes });
+  const withDisputedPiece = block.inventoryProof[0].votes.find(v => v.from === f.context.epoch.members[0].dexKey).fact.body;
+  assert.throws(() => pay({ headCertificate: certificate(f.context, 'reward-head', { ...head, inventoryDigest: factDigest(inventoryFact(f.context, withDisputedPiece)) }) }), /does not bind/);
+  const inventoryProof = [{ ...block.inventoryProof[0], votes: block.inventoryProof[0].votes.slice(0, 2) }];
+  assert.throws(() => pay({ inventoryProof, headCertificate: certificate(f.context, 'reward-head', { ...head, inventoryProofDigest: inventoryProofDigest(inventoryProof) }) }), /three distinct/);
+  assert.throws(() => pay({ inventoryProof: undefined }), /differs/);
+  assert.equal(ledger.read().height, null);
+  assert.deepEqual(pay({}).body.weights.map(w => w.address), [f.owner]);
+});
+
+test('all members agree on the same weights, accrual, and audit as a 0.1.77 archive', async () => {
+  const f = await fixture(), block = await f.request('rewardBlock', { height: 1 });
+  const settings = f.registry.sellerBond.economics.active.settings, poolBalance = '500000000';
+  const { inventoryProof, headCertificate, ...rest } = block;
+  const { inventoryProofDigest: _proofDigest, ...legacyHead } = headCertificate[0].fact.body;
+  const inventory = f.stores[0].get(`stake-reward-capture-${f.context.epoch.id}-1`).inventory;
+  const old = { ...rest, inventoryCertificate: certificate(f.context, 'inventory', inventory), headCertificate: certificate(f.context, 'reward-head', legacyHead) };
+  const accrue = facts => new RewardLedger({ store: memoryStore(), context: f.context, identity: { secretKey: payoutSecret } }).accrue({ ...facts, settings, poolBalance });
+  const summary = accrue(block);
+  assert.deepEqual(summary, accrue(old));
+  const status = { settings, poolBalance, unpaidBefore: '0', summary, payoutKey: key(payoutSecret), context: f.context,
+    block: { height: block.height, blockHash: block.blockHash, previousHash: block.previousHash, at: block.at } };
+  assert.deepEqual(auditRewardBlock({ ...block, ...status }), auditRewardBlock({ ...old, ...status }));
+  assert.throws(() => verifyCertificate(block.inventoryCertificate, f.context, 'inventory'), /three distinct/);
 });
 test('missed heights cannot be reconstructed from current stake inventory', async () => {
   const f = await fixture(); await f.setHeight(3);
@@ -118,8 +208,7 @@ test('live nonempty book checkpoints give covered seller pieces 2x and reject un
   f.setOffers([offer]); await f.setHeight(2);
   const block = await f.request('rewardBlock', { height: 2 });
   assert.deepEqual(verifyCertificate(block.bookCertificate, f.context, 'book').body.backing, [{ address: f.owner, unitId: h(9), amount: '25000' }]);
-  const { rewardWeights } = await import('../../../src/stake/rewards.js');
-  const weights = rewardWeights({ inventory: block.inventoryCertificate[0].fact.body, book: block.bookCertificate[0].fact.body,
+  const weights = rewardWeights({ inventory: inventoryAt(block, f.context).body, book: block.bookCertificate[0].fact.body,
     price: block.priceCertificate[0].fact.body, settings: f.registry.sellerBond.economics.active.settings });
   assert.equal(weights[0].weight, '500000000'); assert.equal(weights[0].activeReset, '25000');
   const { verifyObservedOffers } = await import('../../../src/stake/reward-book.js');
@@ -139,8 +228,27 @@ test('three matching checkpoint members finish without waiting for an old or sil
       timer = setTimeout(() => reject(Error('Quorum waited for the fourth member')), 1000);
     })]);
     assert.equal(block.headCertificate.length, 3);
-    assert.equal(verifyCertificate(block.inventoryCertificate, f.context, 'inventory').body.height, 1);
+    assert.equal(inventoryAt(block, f.context).body.height, 1);
   } finally { clearTimeout(timer); }
+});
+
+test('a venue retry uses the same inventory proof after current members saved votes but replies were lost', async () => {
+  const f = await fixture(), original = f.venue.request;
+  let lost = true, inventoryRequests = 0;
+  f.venue.request = async (to, method, body) => {
+    if (method === 'rewardOriginalInventory') inventoryRequests++;
+    const reply = await original(to, method, body);
+    if (lost && method === 'rewardCheckpointVote' && to !== f.context.epoch.members[0].dexKey) throw new Error('Reply lost');
+    return reply;
+  };
+  await assert.rejects(f.request('rewardBlock', { height: 1 }), /Three matching/);
+  const pending = f.venue.store.get(`stake-reward-proposal-${f.context.epoch.id}`);
+  assert.ok(pending); assert.equal(inventoryRequests, 4);
+  lost = false;
+  const block = await f.request('rewardBlock', { height: 1 });
+  assert.deepEqual(block.inventoryProof, pending.proposal.inventoryProof);
+  assert.equal(inventoryRequests, 4);
+  assert.equal(f.venue.store.get(`stake-reward-proposal-${f.context.epoch.id}`), null);
 });
 
 test('the venue keeps certified heights; the payout gets the newest one after its cursor; stale captures are not certified', async () => {

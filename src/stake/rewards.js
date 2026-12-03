@@ -6,16 +6,13 @@ import { verifyCertificate, factDigest } from './certificates.js';
 import { settingsSchema, policyId } from './settings.js';
 import { rewardsStatus } from './status.js';
 import { terminalDecisionSchema } from './ledger.js';
+import { inventorySchema, MAX_REWARD_PIECES, verifyCheckpointInventory } from './reward-inventory.js';
 
 const uint = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const hex = z.string().regex(/^[0-9a-f]{64}$(?![\s\S])/);
 const units = z.string().regex(/^(0|[1-9][0-9]{0,30})$(?![\s\S])/);
 const address = z.string().refine(a => a === a.toLowerCase() && isTracAddress(a));
 const snapshot = { height: uint, blockHash: hex };
-const MAX_REWARD_PIECES = 5000;
-const inventorySchema = z.object({ ...snapshot, accounts: z.array(z.object({ address,
-  pieces: z.array(z.object({ unitId: hex, generation: uint, principalReset: units, purpose: z.enum(['buyer', 'seller']),
-    state: z.enum(['free', 'reserved', 'withdrawing', 'decided-buyer', 'decided-seller', 'retired']) }).strict()).max(200) }).strict()).max(MAX_REWARD_PIECES) }).strict();
 const bookSchema = z.object({ ...snapshot, backing: z.array(z.object({ address, unitId: hex, amount: units }).strict()).max(MAX_REWARD_PIECES) }).strict();
 const priceSchema = z.object({ ...snapshot, price: z.object({ numerator: units.refine(n => BigInt(n) > 0n),
   denominator: units.refine(n => BigInt(n) > 0n) }).strict() }).strict();
@@ -82,13 +79,16 @@ export class RewardLedger {
   save(state) { this.store.put(this.name, state); }
   summaryName(height) { return `${this.name}-block-${height}`; }
 
-  accrue({ height, blockHash, previousHash, at, inventoryCertificate, bookCertificate, priceCertificate, headCertificate, settings, poolBalance }) {
+  accrue({ height, blockHash, previousHash, at, inventoryCertificate, inventoryProof, bookCertificate, priceCertificate, headCertificate, settings, poolBalance }) {
     uint.parse(height); uint.parse(at); hex.parse(blockHash); hex.parse(previousHash); units.parse(poolBalance);
-    const s = settingsSchema.parse(settings), inventoryFact = verifyCertificate(inventoryCertificate, this.context, 'inventory'),
+    const head = headCertificate ? verifyCertificate(headCertificate, this.context, 'reward-head').body : {};
+    const retained = inventoryProof === undefined ? [] : this.store.list('stake-reward-context-').map(name => this.store.get(name))
+      .filter(c => c?.networkId === this.context.networkId && c.venueKey === this.context.venueKey && c.epoch.id !== this.context.epoch.id);
+    const { fact: inventoryFact, omissions } = verifyCheckpointInventory({ inventoryCertificate, inventoryProof }, this.context, retained, head);
+    const s = settingsSchema.parse(settings),
       bookFact = verifyCertificate(bookCertificate, this.context, 'book'), priceFact = verifyCertificate(priceCertificate, this.context, 'price');
     const weights = rewardWeights({ inventory: inventoryFact.body, book: bookFact.body, price: priceFact.body, settings: s });
     if (headCertificate) {
-      const head = verifyCertificate(headCertificate, this.context, 'reward-head').body;
       if (head.height !== height || head.blockHash !== blockHash || head.previousHash !== previousHash || head.at !== at ||
           head.policyId !== policyId(s) || head.inventoryDigest !== factDigest(inventoryFact) || head.bookDigest !== factDigest(bookFact) ||
           head.priceDigest !== factDigest(priceFact)) throw new Error('Reward head does not bind its source facts');
@@ -131,7 +131,8 @@ export class RewardLedger {
     // One write-ahead record makes archive + head recoverable before any payout, forfeit or next block can run.
     const nextState = { ...r, height, blockHash, at, lastSummary: summary };
     this.store.put(`${this.name}-commit`, { beforeHash, afterHash: sha256Hex(stableJSON(nextState)), nextState,
-      archiveName: this.summaryName(height), archive: { inputHash, summary, inventoryCertificate, bookCertificate, priceCertificate,
+      archiveName: this.summaryName(height), archive: { inputHash, summary, bookCertificate, priceCertificate,
+        ...(inventoryProof === undefined ? { inventoryCertificate } : { inventoryProof, omissions }),
         ...(headCertificate ? { headCertificate } : {}), settings: s } });
     this.read(); return summary;
   }

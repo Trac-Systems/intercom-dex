@@ -4,6 +4,7 @@ import { signFact, verifyFact, verifyCertificate, factDigest, matchingCertificat
 import { stakeContext } from './price-service.js';
 import { stableJSON } from '../core/canonical.js';
 import { rewardWeights } from './rewards.js';
+import { inventoryFact, inventoryProofDigest, verifyInventoryObservation, verifyInventoryProof } from './reward-inventory.js';
 import { effectiveSettings } from './settings.js';
 import { CompletionLog } from './price.js';
 
@@ -26,11 +27,38 @@ function firstQuorum(requests, select) {
   });
 }
 
+function collectInventoryVotes(context, head, request) {
+  return new Promise((resolve, reject) => {
+    const votes = [];
+    let remaining = context.epoch.members.length, settled = false, grace;
+    const finish = () => {
+      settled = true; clearTimeout(grace);
+      if (votes.length < 3) reject(new Error('Three original reward inventory observations are required'));
+      else resolve(votes.sort((a, b) => a.from.localeCompare(b.from)));
+    };
+    for (const { dexKey } of context.epoch.members) {
+      Promise.resolve().then(() => request(dexKey, 'rewardOriginalInventory', { ...head, epochId: context.epoch.id, pieceQuorum: true }))
+        .then(vote => {
+          if (settled) return;
+          verifyInventoryObservation(vote, context, head, dexKey); votes.push(vote);
+          // A fourth vote can change the paid set only if the first three differ. Give it a short window
+          // to report a difference when the paid set is already known, without waiting for a silent member.
+          if (votes.length === 3) {
+            const digest = factDigest(votes[0].fact);
+            if (votes.slice(1).every(v => factDigest(v.fact) === digest)) grace = setTimeout(finish, 250);
+          }
+        }).catch(() => { /* An unavailable or invalid response has no vote. */ }).finally(() => {
+          if (--remaining === 0 && !settled) finish();
+        });
+    }
+  });
+}
+
 // Checkpoints are taken only at the current signed RESET height. An unavailable
 // historical checkpoint is never reconstructed from today's inventory or book.
 export class RewardCheckpoints {
-  constructor({ store, identity, registry, price, clock, blockClock, request, offers = () => [], balances, venue = false }) {
-    Object.assign(this, { store, identity, registry, price, clock, blockClock, request, offers, balances, venue }); this.queue = Promise.resolve();
+  constructor({ store, identity, registry, price, clock, blockClock, request, offers = () => [], balances, venue = false, log = () => {} }) {
+    Object.assign(this, { store, identity, registry, price, clock, blockClock, request, offers, balances, venue, log }); this.queue = Promise.resolve();
   }
   handle(method, input, from) {
     if (method === 'rewardOriginalInventory') return this.apply(method, input, from);
@@ -85,7 +113,19 @@ export class RewardCheckpoints {
     return { height: head.height, blockHash: head.blockHash, accounts: [...accounts].sort(([a], [b]) => a.localeCompare(b))
       .map(([address, pieces]) => ({ address, pieces: pieces.sort((a, b) => a.unitId.localeCompare(b.unitId)) })) };
   }
-  async completeInventory(head, capture) {
+  retainedContexts(context) {
+    return new CompletionLog({ store: this.store, context }).history().map(origin => origin.context);
+  }
+  async completeInventory(head, context, retained) {
+    const proof = [];
+    for (const original of [context, ...retained]) {
+      const votes = await collectInventoryVotes(original, head, this.request);
+      proof.push({ epochId: original.epoch.id, votes });
+    }
+    return { proof, ...verifyInventoryProof(proof, context, retained, head) };
+  }
+  // Keep the 0.1.77 member replies available while the venue is still on that release.
+  async legacyInventory(head, capture) {
     const context = stakeContext(this.registry()), history = new CompletionLog({ store: this.store, context }).history();
     if (!history.length) return capture.inventory;
     const name = `stake-reward-merged-${context.epoch.id}-${head.height}`, prior = this.store.get(name);
@@ -115,7 +155,8 @@ export class RewardCheckpoints {
           from !== context.venueKey && !context.epoch.members.some(m => m.dexKey === from)) throw new Error('Original reward inventory authorization required');
       const head = await this.block(input.height), inventory = this.store.get(`stake-reward-original-${input.epochId}-${input.height}`);
       if (!inventory || inventory.blockHash !== head.blockHash || input.blockHash !== head.blockHash) throw new Error('Original block inventory unavailable');
-      return signFact({ ...fact('inventory', inventory), epochId: input.epochId }, this.identity.secretKey);
+      const kind = input.pieceQuorum === true ? 'reward-inventory' : 'inventory';
+      return signFact({ ...fact(kind, inventory), epochId: input.epochId }, this.identity.secretKey);
     }
     if (method === 'rewardBlock' && this.venue) {
       if (from !== policy.rewardService.dexKey) throw new Error('Configured payout service required');
@@ -127,38 +168,59 @@ export class RewardCheckpoints {
         if (heights.length) return this.store.get(prefix + Math.max(...heights));
       }
       const head = await this.block(input.height), capture = this.store.get(`stake-reward-capture-${context.epoch.id}-${input.height}`);
-      if (!capture) throw new Error('Contemporaneous reward checkpoint is unavailable');
+      if (!capture || capture.blockHash !== head.blockHash || capture.previousHash !== head.previousHash)
+        throw new Error('Contemporaneous reward checkpoint is unavailable');
       const { at } = capture;
-      const inventoryCertificate = await firstQuorum(context.epoch.members.map(m => this.request(m.dexKey, 'rewardInventory', head)),
-        values => matchingCertificate(values, context, 'inventory'));
-      const inventory = verifyCertificate(inventoryCertificate, context, 'inventory').body;
-      const price = await this.price.handle('priceSnapshot', {}, from), q = await this.price.import(price);
-      const offers = capture.offers.filter(o => o.side === 'sell');
-      const book = signFact(fact('book', liveRewardBook({ inventory, offers, registry: this.registry(), settings: effectiveSettings(policy, at).settings, price: q, at })), this.identity.secretKey);
-      const proposal = { ...head, at, book, price, offers };
-      const { certificates, headCertificate } = await firstQuorum(context.epoch.members.map(m => this.request(m.dexKey, 'rewardVote', proposal)), values => ({
-        certificates: Object.fromEntries(['inventory', 'book', 'price'].map(kind =>
+      const proposalName = `stake-reward-proposal-${context.epoch.id}`;
+      let prepared = this.store.get(proposalName);
+      if (prepared?.expected.height !== head.height) {
+        const { proof: inventoryProof, inventory, omissions } = await this.completeInventory(head, context, this.retainedContexts(context));
+        const price = await this.price.handle('priceSnapshot', {}, from), q = await this.price.import(price);
+        const offers = capture.offers.filter(o => o.side === 'sell');
+        const { settings, policyId } = effectiveSettings(policy, at);
+        const book = signFact(fact('book', liveRewardBook({ inventory, offers, registry: this.registry(), settings, price: q, at })), this.identity.secretKey);
+        const expected = { ...head, at, policyId, inventoryProofDigest: inventoryProofDigest(inventoryProof),
+          inventoryDigest: factDigest(inventoryFact(context, inventory)), bookDigest: factDigest(book.fact),
+          priceDigest: factDigest(fact('price', { height: head.height, blockHash: head.blockHash, price: q })) };
+        prepared = { proposal: { ...head, at, book, price, offers, inventoryProof }, expected, omissions };
+        // A retry must ask for the same proof once any member may have saved its vote.
+        this.store.put(proposalName, prepared);
+      }
+      const { proposal, expected, omissions } = prepared;
+      if (expected.blockHash !== head.blockHash || expected.previousHash !== head.previousHash || expected.at !== at)
+        throw new Error('Conflicting reward checkpoint');
+      const { certificates, headCertificate } = await firstQuorum(context.epoch.members.map(m => this.request(m.dexKey, 'rewardCheckpointVote', proposal)), values => ({
+        certificates: Object.fromEntries(['book', 'price'].map(kind =>
           [kind + 'Certificate', matchingCertificate(values.map(v => v?.[kind]), context, kind)])),
         headCertificate: matchingCertificate(values.map(v => v?.head), context, 'reward-head'),
       }));
       const certified = verifyCertificate(headCertificate, context, 'reward-head').body;
-      for (const kind of ['inventory', 'book', 'price']) if (certified[kind + 'Digest'] !== factDigest(verifyCertificate(certificates[kind + 'Certificate'], context, kind)))
+      if (stableJSON(certified) !== stableJSON(expected) || ['book', 'price'].some(kind =>
+        certified[kind + 'Digest'] !== factDigest(verifyCertificate(certificates[kind + 'Certificate'], context, kind))))
         throw new Error('Reward checkpoint components differ');
-      const archive = { height: certified.height, blockHash: certified.blockHash, previousHash: certified.previousHash,
-        at: certified.at, headCertificate, ...certificates };
-      this.store.put(name, archive); return archive;
+      const archive = { ...head, at, headCertificate, inventoryProof: proposal.inventoryProof, ...certificates };
+      this.store.put(name, archive);
+      this.store.put(proposalName, null);
+      if (omissions.members.length) this.log('reward inventory differences', JSON.stringify({ height: head.height, ...omissions }));
+      return archive;
     }
     if (method === 'rewardInventory' && !this.venue) {
       if (from !== context.venueKey) throw new Error('Only venue checkpoints are accepted');
       const head = await this.block(input.height), capture = this.store.get(`stake-reward-capture-${context.epoch.id}-${input.height}`);
       if (!capture || capture.blockHash !== head.blockHash || input.blockHash !== head.blockHash) throw new Error('Contemporaneous reward inventory is unavailable');
-      return signFact(fact('inventory', await this.completeInventory(head, capture)), this.identity.secretKey);
+      return signFact(fact('inventory', await this.legacyInventory(head, capture)), this.identity.secretKey);
     }
-    if (method === 'rewardVote' && !this.venue) {
+    if (['rewardVote', 'rewardCheckpointVote'].includes(method) && !this.venue) {
       if (from !== context.venueKey) throw new Error('Only venue checkpoints are accepted');
+      const pieceQuorum = method === 'rewardCheckpointVote';
+      if (pieceQuorum && !context.epoch.members.some(member => member.dexKey === this.identity.publicKey))
+        throw new Error('Current reward member required');
+      if (pieceQuorum && !Array.isArray(input.inventoryProof)) throw new Error('Reward inventory proof is required');
+      const proofDigest = pieceQuorum ? inventoryProofDigest(input.inventoryProof) : undefined;
       const name = `stake-reward-votes-${context.epoch.id}-${input.height}`, saved = this.store.get(name);
       if (saved) {
-        if (saved.blockHash !== input.blockHash) throw new Error('Conflicting reward checkpoint');
+        if (saved.blockHash !== input.blockHash || saved.votes.head.fact.body.inventoryProofDigest !== proofDigest)
+          throw new Error('Conflicting reward checkpoint');
         return saved.votes;
       }
       const head = await this.block(input.height), now = (await this.clock()).at;
@@ -167,7 +229,9 @@ export class RewardCheckpoints {
       if (stableJSON(head) !== stableJSON({ height: input.height, blockHash: input.blockHash, previousHash: input.previousHash }) ||
           !Number.isSafeInteger(input.at) || input.at > now || now - input.at > 60) throw new Error('Stale reward checkpoint');
       const book = verifyFact(input.book, context, 'book', context.venueKey).body;
-      const q = await this.price.import(input.price), inventory = await this.completeInventory(head, capture), price = { height: head.height, blockHash: head.blockHash, price: q };
+      const q = await this.price.import(input.price), price = { height: head.height, blockHash: head.blockHash, price: q };
+      const inventory = pieceQuorum ? verifyInventoryProof(input.inventoryProof, context, this.retainedContexts(context), head).inventory :
+        await this.legacyInventory(head, capture);
       verifyObservedOffers(input.offers, capture.offers, input.at);
       const expected = liveRewardBook({ inventory, offers: input.offers, registry: this.registry(), settings: effectiveSettings(policy, input.at).settings, price: q, at: input.at });
       if (stableJSON(book) !== stableJSON(expected)) throw new Error('Live reward backing differs');
@@ -183,9 +247,12 @@ export class RewardCheckpoints {
       }
       rewardWeights({ inventory, book, price, settings: effectiveSettings(policy, input.at).settings });
       if (await this.blockClock.counted() !== head.height) throw new Error('Reward height advanced during verification');
-      const votes = Object.fromEntries(Object.entries({ inventory, book, price }).map(([kind, body]) => [kind, signFact(fact(kind, body), this.identity.secretKey)]));
+      const votes = { book: signFact(fact('book', book), this.identity.secretKey), price: signFact(fact('price', price), this.identity.secretKey) };
+      if (!pieceQuorum) votes.inventory = signFact(inventoryFact(context, inventory), this.identity.secretKey);
+      // The head attests the checked proof and book, while the piece attestations are the original observations.
       votes.head = signFact(fact('reward-head', { ...head, at: input.at, policyId: effectiveSettings(policy, input.at).policyId,
-        ...Object.fromEntries(['inventory', 'book', 'price'].map(kind => [kind + 'Digest', factDigest(votes[kind].fact)])) }), this.identity.secretKey);
+        inventoryDigest: factDigest(inventoryFact(context, inventory)), bookDigest: factDigest(votes.book.fact), priceDigest: factDigest(votes.price.fact),
+        ...(pieceQuorum ? { inventoryProofDigest: proofDigest } : {}) }), this.identity.secretKey);
       this.store.put(name, { blockHash: head.blockHash, votes }); return votes;
     }
     throw new Error('Unsupported reward checkpoint request');

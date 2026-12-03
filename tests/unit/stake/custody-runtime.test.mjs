@@ -70,7 +70,7 @@ for (const mode of ['funding-catchup', 'withdraw', 'award', 'handoff', 'exact', 
   : mode === 'mixed' ? 'one withdraw-all intent returns mixed original epochs with separately certified barriers and retirements'
   : mode === 'deferred' ? 'withdraw all persists across a reserved trade and starts cooldown only after certified closure'
   : mode === 'exact' ? 'exact withdrawal uses certified prior-day price, retains expiry and allowance, and recovers each funding leg'
-  : mode === 'exact-lagging' ? 'exact withdrawal completes surplus DKG with a lagging fourth custodian and stalled finalized time after retirement'
+  : mode === 'exact-lagging' ? 'a late member collects the exact withdrawal and joins surplus key setup after retirement'
   : mode === 'award' ? 'buyer award reconstructs original custody, collects once and rejects a redirected winner'
   : mode === 'handoff' ? 'authenticated capacity handoff to a changed committee retains original withdrawal and retires both projections once'
   : 'custody RPC coordinator funds, freezes before voting, refuses early release, resumes and collects only once', async () => {
@@ -125,8 +125,7 @@ for (const mode of ['funding-catchup', 'withdraw', 'award', 'handoff', 'exact', 
   const roster = [...members];
   const makeSigner = (store, identity, secretKey) => new StakeCustodySigner({ store, identity,
     box: { secretKey }, registry,
-    // The fourth member can persist its barrier after the certified quorum's
-    // timestamp, then refuse freeze/release/collection without vetoing return.
+    // The fourth member saves its barrier one second after the certified time.
     clock: async () => ({ at: now + (['mixed', 'exact-lagging'].includes(mode) && identity.publicKey === members[3].dexKey ? 1 : 0) }),
     timeoutNow: () => localNow, trac, price,
     verifyFunding: args => verifyStakeFunding({ ...args, bridge: { call: async (method, args) => {
@@ -326,15 +325,29 @@ for (const mode of ['funding-catchup', 'withdraw', 'award', 'handoff', 'exact', 
     const op = clientStore.get('stake-client-operation');
     assert.equal(Object.keys(op.policies).length, 2); assert.equal(op.batches.length, 2);
     assert.deepEqual(new Set(op.batches.map(b => b.freeze[0].fact.epochId)), new Set([previous.epoch.id, next.epoch.id]));
-    const lagging = new StakeLedger({ store: stores[3], context, address: me.tracAddr });
-    assert.ok(Object.values(lagging.read().pieces).every(p => p.state === 'withdrawing' && p.availableAt === undefined));
+    const lateMember = new StakeLedger({ store: stores[3], context, address: me.tracAddr });
+    const frozenState = lateMember.read();
+    for (const batch of op.batches) {
+      const { acceptedAt, withdrawDelaySec } = batch.freeze[0].fact.body;
+      assert.deepEqual(batch.freeze.map(v => v.from), members.slice(0, 3).map(m => m.dexKey));
+      assert.equal(frozenState.freezeVotes[batch.operationId].acceptedAt, acceptedAt + 1);
+      for (const ref of batch.pieces) {
+        assert.equal(frozenState.pieces[ref.unitId].state, 'withdrawing');
+        assert.equal(frozenState.pieces[ref.unitId].availableAt, acceptedAt + withdrawDelaySec);
+      }
+    }
     now = frozen.availableAt;
     const result = await client().recover(); assert.equal(result.returned, '5000000'); assert.equal(sends, 8);
     assert.equal((await trac.balances(me.tracAddr)).RESET, '10000000');
     assert.ok(Object.values(ledger().read().pieces).every(p => p.state === 'retired'));
     await client().recover(); assert.equal(sends, 8);
     for (const store of stores) assert.ok(Object.values(store.get(capacityName(scope)).pieces).every(p => p.retired));
-    assert.ok(Object.values(lagging.read().pieces).every(p => !p.collectionCertificate), 'capacity catch-up does not bypass local custody checks');
+    for (const piece of Object.values(lateMember.read().pieces)) {
+      assert.equal(piece.state, 'retired');
+      assert.ok(piece.collectionCertificate);
+    }
+    const inventories = await Promise.all(members.map(m => request(m.dexKey, 'admissionInventory', { owner: me, at: now })));
+    assert.equal(matchingCertificate(inventories, { ...context, epoch: next.epoch }, 'admission-inventory').length, 4);
     return;
   }
   if (mode === 'deferred') {
@@ -376,29 +389,23 @@ for (const mode of ['funding-catchup', 'withdraw', 'award', 'handoff', 'exact', 
     assert.equal(snapshot.reference.utcDay, '1970-01-01');
     assert.equal(new Date(now * 1000).toISOString().slice(0, 10), '1970-01-02');
     assert.throws(() => priceLog.reference(snapshot.checkpoint, now), /unavailable/, 'the old price rule blocks surplus replacement after midnight');
-    let waiting = await client().recover(); assert.equal(waiting.pending, true);
+    assert.equal((await client().recover()).pending, true);
     if (mode === 'exact-lagging') {
       const replacement = clientStore.get('stake-client-operation').batches[0].replacementOperation;
       const id = replacement.grant.units[0].unitId;
-      assert.deepEqual(replacement.pieces[0].deals.map(v => v.fact.body.i), [1, 2, 3]);
-      assert.equal(replacement.pieces[0].ready, undefined);
-      assert.equal(sends, 4, 'source is swept but the surplus is not funded before readiness');
+      assert.deepEqual(replacement.pieces[0].deals.map(v => v.fact.body.i), [1, 2, 3, 4]);
+      assert.deepEqual(replacement.pieces[0].lock.Q, [1, 2, 3, 4]);
+      assert.equal(replacement.pieces[0].ready.length, 4);
+      assert.equal(sends, 5, 'source is swept and the first surplus transfer awaits confirmation');
       assert.equal(clientStore.get(`stake-capacity-retirement-${original.unitId}`).done, true);
       assert.ok(stores.every(store => store.get(capacityName(scope)).pieces[original.unitId].retired));
-      const lagging = new StakeLedger({ store: stores[3], context, address: me.tracAddr }).read().pieces[original.unitId];
-      assert.equal(lagging.state, 'withdrawing'); assert.equal(lagging.collectionCertificate, undefined);
-      assert.equal(stores[3].get(`stake-dkg-${id}`), null);
-      localNow += 29;
-      await client().recover(); assert.equal(sends, 4, 'three dealers wait the full DKG timeout');
+      const lateMemberSource = new StakeLedger({ store: stores[3], context, address: me.tracAddr }).read().pieces[original.unitId];
+      assert.equal(lateMemberSource.state, 'retired');
+      assert.ok(lateMemberSource.collectionCertificate);
+      assert.equal(stores[3].get(`stake-dkg-${id}`).state.phase, 'ready');
       // Restart all signers and the client without moving finalized chain time.
       signers.splice(0, signers.length, ...members.map((m, i) => makeSigner(stores[i],
         { publicKey: m.dexKey, secretKey: secrets[i] }, boxes[i])));
-      localNow++;
-      waiting = await client().recover(); assert.equal(waiting.pending, true);
-      assert.equal(now, frozen.availableAt);
-      const lock = clientStore.get('stake-client-operation').batches[0].replacementOperation.pieces[0].lock;
-      assert.ok(lock, 'the local timeout must complete surplus readiness despite stalled finalized time');
-      assert.deepEqual(lock.Q, [1, 2, 3]);
     }
     const rootOp = clientStore.get('stake-client-operation'), op = rootOp.batches[0];
     assert.equal(op.replacementPlan.withdrawReset, '1000000'); assert.equal(op.replacementOperation.amount, '1500000');

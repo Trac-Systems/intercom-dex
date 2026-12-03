@@ -59,7 +59,7 @@ export class PayoutRole {
     // A changed chain or epoch must stop new payments too, including immediately
     // after restart. Only then reconcile before computing the next liabilities.
     await this.syncAwards(context);
-    await this.service.payout();
+    await this.payout();
     if (counted > cursor.height) {
       // The venue certifies each height it captured; the payout takes the newest certified height after its cursor.
       // Heights without a checkpoint are skipped and earn nothing, instead of stopping rewards for good.
@@ -69,14 +69,19 @@ export class PayoutRole {
           head.height === cursor.height + 1 && head.previousHash !== cursor.blockHash ||
           head.at > this.now() || head.policyId !== this.policy(head.at).settings.policyId) throw new Error('Reward checkpoint does not follow the counted chain');
       for (const field of ['height', 'blockHash', 'previousHash', 'at']) if (facts[field] !== head[field]) throw new Error('Reward head mismatch');
-      for (const kind of ['inventory', 'book', 'price']) if (head[kind + 'Digest'] !== factDigest(verifyCertificate(facts[kind + 'Certificate'], context, kind)))
-        throw new Error('Reward component mismatch');
-      await this.service.onBlock(facts);
+      const { body: summary } = await this.service.onBlock(facts);
+      const omissions = facts.inventoryProof === undefined ? undefined : this.store.get(this.service.ledger.summaryName(head.height)).omissions;
       this.store.put('stake-payout-cursor', { height: head.height, blockHash: head.blockHash, epochId: context.epoch.id });
+      this.log('reward checkpoint recorded', JSON.stringify({ height: head.height, state: summary.state, accruedResetAtoms: summary.accrued,
+        ...(omissions ?? { omittedAccounts: 0, omittedPieces: 0, members: [] }) }));
       await this.syncAwards(context);
-    await this.service.payout();
+      await this.payout();
     }
     this.error = null;
+  }
+  async payout() {
+    const result = await this.service.payout();
+    if (result.atUnix !== undefined) this.log('reward payment confirmed', JSON.stringify({ amountResetAtoms: result.amount, tx: result.tx }));
   }
   async rewardHandoff(method, body, from) {
     const current = this.registry.usable?.sellerBond;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.78
+
+- Stake rewards continue when member ledgers differ. Each piece earns rewards only when three of its original members report the same owner, amount and state for that block. Other pieces continue to earn rewards.
+- The venue and payout log differences by member key prefix, with counts for omitted accounts and pieces. The payout logs each recorded checkpoint and confirmed payment. Stake members summarize dropped and refused requests once a minute.
+- Stake members adopt a certified withdrawal freeze when their own barrier came later, if their saved barrier lists the same pieces and generations. Before, such a member kept those pieces withdrawing for good and its inventory differed from the others.
+- Update the payout, stake members and venue in that order. [Reward rollout details](docs/STAKE.md#reward-rollout-for-0178).
+
 ## 0.1.77
 
 - Fix: selling into a buy offer from an app too old for staked sales (no stake receiving key, for example 0.1.41) was

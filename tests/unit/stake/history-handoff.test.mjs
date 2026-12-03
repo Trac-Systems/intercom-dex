@@ -7,7 +7,8 @@ import { StakeEpochHandoff } from '../../../src/stake/epoch-handoff.js';
 import { RewardCheckpoints } from '../../../src/stake/reward-checkpoints.js';
 import { RewardLedger } from '../../../src/stake/rewards.js';
 import { PayoutRole } from '../../../src/roles/payout-runtime.js';
-import { signFact, verifyCertificate, verifyFact } from '../../../src/stake/certificates.js';
+import { signFact, verifyCertificate, verifyFact, factDigest } from '../../../src/stake/certificates.js';
+import { inventoryFact, inventoryProofDigest } from '../../../src/stake/reward-inventory.js';
 import { memoryStore, registryPolicy, secrets, members } from './helpers.mjs';
 import { fixture, tracAddress } from '../core/helpers.mjs';
 const h = n => n.toString(16).padStart(64, '0');
@@ -77,11 +78,51 @@ test('B reward inventory includes contemporaneous certified A pieces and refuses
     const certificate = cert(A, 'inventory', { height: 3, blockHash: h(3), accounts: [{ address, pieces: [{ unitId: h(10), principalReset: '100', purpose: 'seller', state: 'reserved', generation: 1 }] }] });
     return certificate[members.findIndex(m => m.dexKey === to) % 3];
   } });
-  available = false; await assert.rejects(role.completeInventory(head, capture), /Three matching/);
-  available = true; const inventory = await role.completeInventory(head, capture);
+  available = false; await assert.rejects(role.legacyInventory(head, capture), /Three matching/);
+  available = true; const inventory = await role.legacyInventory(head, capture);
   assert.deepEqual(inventory.accounts[0].pieces.map(p => p.principalReset), ['100', '200']);
-  available = false; assert.deepEqual(await role.completeInventory(head, capture), inventory);
-  await assert.rejects(role.completeInventory({ ...head, blockHash: h(99) }, capture), /block differs/);
+  available = false; assert.deepEqual(await role.legacyInventory(head, capture), inventory);
+  await assert.rejects(role.legacyInventory({ ...head, blockHash: h(99) }, capture), /block differs/);
+});
+
+test('successor checkpoint pays only three-member observations from each piece’s original epoch', async () => {
+  const store = memoryStore(), old = seed(store), current = context(B), previous = context(A);
+  new CompletionLog({ store, context: current }).adoptHistory(history(old), previous);
+  const policy = { ...B, rewardService: { dexKey: members[3].dexKey, tracAddr: tracAddress(h(44)) } };
+  const registry = { sellerBond: policy }, address = tracAddress(h(800));
+  const piece = (id, epochId) => ({ unitId: h(id), generation: 0, state: 'free', descriptor: {
+    networkId: 1, venueKey: B.venueKey, epochId, owner: { tracAddr: address }, principalReset: '100', purpose: 'seller',
+  } });
+  let height = 1, at = 4000;
+  const blockClock = { counted: async () => height, hash: async n => h(n) }, clock = async () => ({ at });
+  const signers = members.map(({ dexKey }, i) => {
+    const store = memoryStore(); store.put(`stake-retained-epoch-${A.epoch.id}`, A);
+    const pieces = [piece(10 + i, A.epoch.id), piece(20, B.epoch.id)];
+    if (i !== 0) pieces.push(piece(14, A.epoch.id));
+    store.put('stake-ledger-test', { pieces: Object.fromEntries(pieces.map(p => [p.unitId, p])) });
+    return new RewardCheckpoints({ store, registry: () => registry, identity: { publicKey: dexKey, secretKey: secrets[i] }, blockClock, clock });
+  });
+  await Promise.all(signers.map(s => s.observe())); height++; at += 5;
+  await Promise.all(signers.map(s => s.observe()));
+  const venue = new RewardCheckpoints({ store, registry: () => registry, request: (to, method, input) =>
+    signers[members.findIndex(m => m.dexKey === to)].handle(method, input, current.venueKey) });
+  const head = await signers[0].block(height), retained = venue.retainedContexts(current);
+  const { proof, inventory, omissions } = await venue.completeInventory(head, current, retained);
+  assert.deepEqual(inventory.accounts[0].pieces.map(p => p.unitId), [h(14), h(20)]);
+  assert.equal(omissions.omittedPieces, 4);
+  const oldProof = proof.find(p => p.epochId === A.epoch.id);
+  assert.ok(oldProof.votes.every(v => v.fact.body.accounts.every(a => a.pieces.every(p => p.unitId !== h(20)))));
+  const settings = policy.economics.active.settings, poolBalance = '500000000';
+  const bookCertificate = cert(B, 'book', { height, blockHash: head.blockHash, backing: [] });
+  const priceCertificate = cert(B, 'price', { height, blockHash: head.blockHash, price: { numerator: '1', denominator: '1' } });
+  const headCertificate = cert(B, 'reward-head', { ...head, at, policyId: policy.economics.active.policyId,
+    inventoryDigest: factDigest(inventoryFact(current, inventory)), inventoryProofDigest: inventoryProofDigest(proof),
+    bookDigest: factDigest(bookCertificate[0].fact), priceDigest: factDigest(priceCertificate[0].fact) });
+  const payoutStore = memoryStore(), ledger = new RewardLedger({ store: payoutStore, context: current, identity: { secretKey: secrets[3] } });
+  const accrue = () => ledger.accrue({ ...head, at, settings, poolBalance, inventoryProof: proof, bookCertificate, priceCertificate, headCertificate });
+  assert.throws(accrue, /each original committee/);
+  payoutStore.put(`stake-reward-context-${A.epoch.id}`, previous);
+  assert.equal(accrue().body.weights[0].eligibleReset, '200');
 });
 
 test('payout handoff preserves unpaid/paid/forfeited liabilities, cursor and sequence, and rejects pending transfers', async () => {

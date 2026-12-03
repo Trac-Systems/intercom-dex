@@ -147,8 +147,10 @@ paged prefix with unchanged times and signatures, and successor adoption/readine
 quorums. The unchanged payout authority freezes and signs its complete liabilities,
 counted-chain cursor and payout sequence; pending transfers must finish first.
 The same ledger survives adoption. Each successor reward checkpoint merges new
-inventory with contemporaneous original-committee inventory certificates. Missing
-original captures stop accrual. Only after reconciliation does the venue publish
+inventory with contemporaneous observations from each original committee. Three
+members from a piece's original committee must report that exact piece. An original
+committee with fewer than three valid captures makes the checkpoint unavailable.
+Only after reconciliation does the venue publish
 `acceptNew:true` and release the payout journal. Replays preserve adopted history
 and cannot reset paid, unpaid or forfeited balances.
 Oversized capacity snapshots refuse before freezing and require future pagination.
@@ -274,24 +276,56 @@ It never receives a stake key or collection capability. Run it with the existing
 The role watches the signed RESET counted-height reader every five seconds and
 starts at the next block after its initial baseline. Original signers capture
 inventory as each next height appears, only while their read gap stays within
-15 seconds. The venue captures its book; three original signers certify inventory,
-book and price, bound together by a `reward-head` certificate and effective policy.
-Missing historical captures, gaps, reorganization or an epoch change stop accrual.
-No current inventory is backfilled into a missed historical height.
+15 seconds. Each member signs the inventory it captured from its own ledger. A
+piece counts only if at least three members of its original committee report that
+same piece, owner, generation, principal, purpose and state. Pieces left out of a
+checkpoint earn nothing for that height, including pieces with fewer than three
+matching reports. Other pieces of the same account can still qualify.
+
+The venue builds its live book from the agreed pieces. Three current members sign
+the book, price and `reward-head`. Each checks the inventory observations, and
+the head binds those observations, the agreed inventory, the book, the price and
+the effective policy. The payout independently checks the original signatures
+and derives the same paid inventory. A height without a contemporaneous checkpoint
+is skipped. The roles never backfill a missed height from today's inventory.
 
 Non-empty books use the venue's published funded offers and each signer's own
 contemporaneous authenticated maker announcements. Signers reject unobserved or
 enlarged offers and independently check balances and non-overlapping piece backing.
 The payout role imports the venue's paginated certified-award archive before
 payments, binding each forfeiture to original funded-piece ownership. Unavailable
-award synchronization stops new sends. Missing historical captures and complete
-epoch inventory reconciliation remain release work; transport paging does not reconstruct missed captures.
+award synchronization stops new sends.
 
 Authenticated `rewardStatus` and `rewardAudit` reads expose account totals and
 per-block summaries with source certificates. Traders poll the signed service
 identity; stale or disconnected data reports an unknown pool, while retaining
 known account totals. `GET /status` on the payout role exposes its ordinary pool
 address, cursor, summary and public payment progress, never prepared bytes.
+
+### Reward rollout for 0.1.78
+
+Restart the payout service first, then restart the current and any retained stake
+members one at a time. Restart the venue last. Keep the existing stores. The new
+payout accepts saved 0.1.77 checkpoints, and updated members still answer a
+0.1.77 venue in its original format. Until the venue is updated, the older
+whole-inventory rule still applies. The new venue needs at least three updated
+members with valid captures in each required epoch and three current checkpoint
+votes. It can proceed without a silent fourth member when three inventories
+match. An older member's inventory reply cannot serve as a new piece observation,
+and it cannot vote on the new checkpoint proposal. An older payout rejects a new
+checkpoint. If a member already voted on an older-format proposal at the rollout
+height, its saved vote stays in effect and the first new checkpoint may be at the
+next captured height. Rewards resume with a valid new checkpoint.
+
+The venue logs once when it certifies a checkpoint with observed inventory
+differences. The payout records one line per checkpoint and confirmed payment.
+Inventory logs show the counts of omitted accounts and pieces and differences
+by reporting member, identified by four characters of its DEX key. The counts
+use the signed observations the checkpoint contains. An account is counted as
+affected if any of its pieces was omitted. Stake members emit one line per
+minute with any authenticated request expiries, sender-limit drops, public-limit
+drops and handler refusals, with counts by DEX key prefix. Those lines contain
+counts only.
 
 ## Tools and status
 

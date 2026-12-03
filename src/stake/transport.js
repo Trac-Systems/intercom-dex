@@ -38,21 +38,43 @@ export function stakeMessageExpired(m, now = Math.floor(Date.now() / 1000)) {
 // Each authenticated request has a bounded reply window. Mutating handlers own
 // durable operation IDs; a transport retry never authorizes a second operation.
 export class StakeTransport {
-  constructor({ bridge, identity, handle = async () => { throw new Error('Unsupported stake request'); }, now = () => Math.floor(Date.now() / 1000), timeoutMs = 30000, allowPagingPeer = () => false, pageRate = () => 0, transferMs = STAKE_TRANSFER_MS }) {
-    Object.assign(this, { bridge, identity, handle, now, timeoutMs, allowPagingPeer, pageRate, transferMs });
+  constructor({ bridge, identity, handle = async () => { throw new Error('Unsupported stake request'); }, now = () => Math.floor(Date.now() / 1000), timeoutMs = 30000, allowPagingPeer = () => false, pageRate = () => 0, transferMs = STAKE_TRANSFER_MS, log }) {
+    Object.assign(this, { bridge, identity, handle, now, timeoutMs, allowPagingPeer, pageRate, transferMs, log });
     this.transfers = new Map(); this.finished = new Map(); this.bufferBytes = 0; this.outbound = new Map(); this.pacing = new Map();
     this.pending = new Map(); this.active = new Map(); this.servers = new Set(); this.closed = true;
+    this.requestCounts = new Map();
     this.listener = (ch, raw) => { if (ch === STAKE_CHANNEL) void this.receive(raw).catch(() => {}); };
   }
-  async start() { this.closed = false; this.bridge.on('message', this.listener); await this.bridge.join(STAKE_CHANNEL); }
+  async start() {
+    this.closed = false; this.bridge.on('message', this.listener);
+    if (this.log) {
+      this.requestLogTimer = setInterval(() => this.logRequestCounts(), 60000); this.requestLogTimer.unref?.();
+    }
+    await this.bridge.join(STAKE_CHANNEL);
+  }
   stop() {
     this.closed = true; this.bridge.off('message', this.listener);
+    clearInterval(this.requestLogTimer); this.requestCounts.clear();
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Stake transport stopped')); }
     this.pending.clear();
     for (const id of this.transfers.keys()) this.dropTransfer(id);
     this.finished.clear(); this.outbound.clear();
     for (const [timer, reject] of this.pacing) { clearTimeout(timer); reject(new Error('Stake transport stopped')); }
     this.pacing.clear();
+  }
+  countRequest(from, reason) {
+    if (!this.log || this.closed) return;
+    const prefix = from.slice(0, 4), counts = this.requestCounts.get(prefix) ?? {};
+    counts[reason] = (counts[reason] ?? 0) + 1; this.requestCounts.set(prefix, counts);
+  }
+  logRequestCounts() {
+    if (!this.requestCounts.size) return;
+    const reasons = {};
+    for (const counts of this.requestCounts.values()) for (const [reason, count] of Object.entries(counts))
+      reasons[reason] = (reasons[reason] ?? 0) + count;
+    const senders = Object.fromEntries([...this.requestCounts].sort(([a], [b]) => a.localeCompare(b)));
+    this.requestCounts.clear();
+    this.log('stake request drops and refusals', JSON.stringify({ reasons, senders }));
   }
   async send(input) {
     const envelope = { ...input, at: this.now(), from: this.identity.publicKey, v: 1, ch: STAKE_CHANNEL, sig: '0'.repeat(128) };
@@ -148,20 +170,27 @@ export class StakeTransport {
       return;
     }
     // A request queued behind others until its requester gave up is not worth a handler slot or a stamped reply.
-    if (stakeMessageExpired(m, this.now())) return;
+    if (stakeMessageExpired(m, this.now())) { this.countRequest(m.from, 'expired'); return; }
     // Venue, committee and payout may run 16 requests each, outside the public total: the venue's owner inventory
     // batches alone held three of four slots at every signer, so its price head votes were dropped unanswered.
     // Every other sender keeps 4 at a time and 32 together.
     const server = this.allowPagingPeer(m.from), count = this.active.get(m.from) ?? 0;
-    if (count >= (server ? 16 : 4)) return;
-    if (!server && [...this.active].reduce((total, [key, n]) => total + (this.servers.has(key) ? 0 : n), 0) >= 32) return;
+    if (count >= (server ? 16 : 4)) { this.countRequest(m.from, 'senderLimit'); return; }
+    if (!server && [...this.active].reduce((total, [key, n]) => total + (this.servers.has(key) ? 0 : n), 0) >= 32) {
+      this.countRequest(m.from, 'publicLimit'); return;
+    }
     if (server) this.servers.add(m.from);
     this.active.set(m.from, count + 1);
     try {
       let body;
       try { body = { ok: true, value: await this.handle(m.method, m.body, m.from) }; }
-      catch (error) { body = { ok: false, error: String(error.message).slice(0, 256) }; }
-      if (!this.closed && !stakeMessageExpired(m, this.now())) await this.send({ kind: 'stakeReply', to: m.from, id: m.id, method: m.method, body });
+      catch (error) {
+        this.countRequest(m.from, 'handlerRefused');
+        body = { ok: false, error: String(error.message).slice(0, 256) };
+      }
+      if (this.closed) return;
+      if (!stakeMessageExpired(m, this.now())) await this.send({ kind: 'stakeReply', to: m.from, id: m.id, method: m.method, body });
+      else if (body.ok) this.countRequest(m.from, 'expired');
     } finally {
       const remaining = this.active.get(m.from) - 1;
       if (remaining) this.active.set(m.from, remaining); else { this.active.delete(m.from); this.servers.delete(m.from); }

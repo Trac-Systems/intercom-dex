@@ -1266,18 +1266,21 @@ boundary it only reconciles finality. The ordinary `sendTransfer` deadline stays
 unchanged. The trader runner durably schedules automatic original-byte retries through the frozen grace.
 
 `auditRewardBlock({summary,payoutKey,context,block,settings,poolBalance,unpaidBefore,
-inventoryCertificate,bookCertificate,priceCertificate})` verifies the publisher
+inventoryProof,retainedContexts,headCertificate,bookCertificate,priceCertificate})` verifies the publisher
 signature, pinned certificate scope and exact reward arithmetic, then returns the
 reproduced summary body. `block` is `{height,blockHash,previousHash,at}`. The caller
 independently verifies that block, effective signed settings, confirmed pool
 balance and unpaid liabilities. The function requires no payout secret and
 rejects mismatched facts or allocations, even if signed by the publisher.
+Pass the original, authenticated committee contexts for any retained epochs.
+For archived 0.1.77 checkpoints, supply `inventoryCertificate` in place of `inventoryProof`.
 
 
 The signed optional `sellerBond.rewardService: {dexKey,tracAddr}` binds the reward
 publisher and ordinary pool wallet. `PayoutRole` observes RESET's signed counted
-clock, starts at its next height, requests original-member inventory/book/price
-certificates bound by a `reward-head`, and runs one journaled payment at a time.
+clock, starts at its next height, and checks original-member signatures on each
+rewarded piece and current member certificates for the head, book and price. It
+runs one journaled payment at a time.
 `rewardStatus({address})` returns `{address,rewards}` over authenticated stake RPC.
 `rewardAudit({height})` returns that height's signed summary, effective settings
 and source certificates. Trader status polls the configured identity and marks

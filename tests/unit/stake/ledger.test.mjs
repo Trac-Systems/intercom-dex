@@ -10,12 +10,12 @@ const hex = n => n.toString(16).padStart(64, '0');
 const address = tracAddress(hex(41)), buyer = tracAddress(hex(42));
 const settings = cap400(), price = { numerator: '20000000', denominator: '1' };
 const context = { networkId: 1, venueKey: hex(8), epoch: registryPolicy().epoch };
-const cert = (kind, body) => secrets.slice(0, 3).map(s => signFact({ v: 1, networkId: 1, venueKey: context.venueKey, epochId: context.epoch.id, kind, body }, s));
-function fixture({ purpose = 'seller', amount = '2500000', store = memoryStore() } = {}) {
-  const ledger = new StakeLedger({ store, context, address });
-  const descriptor = { networkId: 1, venueKey: context.venueKey, epochId: context.epoch.id, batchId: hex(1), nonce: hex(2),
+const cert = (kind, body, scope = context) => secrets.slice(0, 3).map(s => signFact({ v: 1, networkId: 1, venueKey: scope.venueKey, epochId: scope.epoch.id, kind, body }, s));
+function fixture({ purpose = 'seller', amount = '2500000', store = memoryStore(), scope = context, nonce = 2 } = {}) {
+  const ledger = new StakeLedger({ store, context: scope, address });
+  const descriptor = { networkId: 1, venueKey: scope.venueKey, epochId: scope.epoch.id, batchId: hex(1), nonce: hex(nonce),
     owner: { dexKey: hex(3), tracAddr: address, boxKey: hex(4) }, purpose, principalReset: amount, tnkReserve: '90000000000000000', createdAt: 0, expiresAt: 2592000 };
-  const id = unitId(descriptor), funding = cert('funded', { descriptor, unitId: id, address: tracAddress(hex(90)), fundingDigest: hex(10) });
+  const id = unitId(descriptor), funding = cert('funded', { descriptor, unitId: id, address: tracAddress(hex(88 + nonce)), fundingDigest: hex(10) }, scope);
   ledger.admitFunded(funding, { settings, price, now: 100 });
   const reservation = { tradeId: hex(11), H: hex(12), sellerDexKey: hex(3), buyerAddress: buyer, buyerBoxKey: hex(13),
     policyId: hex(14), targetReset: amount, payoutReset: amount, pieces: [{ unitId: id, generation: 0 }], expiresNotBefore: 200000 };
@@ -150,4 +150,70 @@ test('settlement share and terminal penalty intents exclude each other across re
   h.store.put = () => { throw new Error('disk full'); };
   assert.throws(() => h.ledger.deliveryIntent(hr.reservationId, { txHash: hex(92), evidenceDigest: hex(93), share: true }), /disk full/);
   assert.deepEqual(h.ledger.read(), before);
+});
+
+test('a late member adopts the earlier certified time after restarting with its saved barrier', () => {
+  const f = fixture(), input = { operationId: hex(91), pieces: f.reservation.pieces, acceptedAt: 500 };
+  f.ledger.prepareFreeze(input);
+  const restarted = new StakeLedger({ store: f.store, context, address });
+  assert.deepEqual(restarted.prepareFreeze({ ...input, acceptedAt: 700 }), input);
+  const certificate = cert('freeze', { ...input, acceptedAt: 300, withdrawDelaySec: 86400 });
+  const frozen = restarted.freeze(certificate, settings);
+  assert.equal(frozen.availableAt, 86700);
+  const state = restarted.read();
+  assert.equal(state.pieces[f.id].availableAt, 86700);
+  assert.equal(state.freezeVotes[input.operationId].acceptedAt, 500);
+  assert.deepEqual(restarted.freeze(certificate, settings), frozen);
+  assert.deepEqual(restarted.read(), state);
+  const decision = { decisionId: hex(92), outcome: 'seller-withdraw', pieces: input.pieces, at: 86699,
+    winnerAddress: address, winnerBoxKey: f.descriptor.owner.boxKey, evidenceDigest: factDigest(certificate[0].fact) };
+  assert.throws(() => restarted.prepareDecision(decision), /bond_cooldown/);
+  assert.deepEqual(restarted.prepareDecision({ ...decision, at: 86700 }), { ...decision, at: 86700 });
+});
+
+test('a local reservation after the certified time blocks freeze before and after closure', () => {
+  const f = fixture();
+  const body = { operationId: hex(91), pieces: f.reservation.pieces, acceptedAt: 300, withdrawDelaySec: 86400 };
+  const certificate = cert('freeze', body);
+  const reservation = f.ledger.reserve(f.reservation);
+  const reserved = f.ledger.read();
+  assert.throws(() => f.ledger.prepareFreeze({ operationId: body.operationId, pieces: body.pieces, acceptedAt: 500 }), /bond_reserved/);
+  assert.throws(() => f.ledger.freeze(certificate, settings), /bond_reserved/);
+  assert.deepEqual(f.ledger.read(), reserved);
+  f.ledger.resolve(cert('resolved', { reservationId: reservation.reservationId, outcome: 'delivered', pieces: body.pieces, evidenceDigest: hex(93) }));
+  const closed = f.ledger.read();
+  assert.equal(closed.pieces[f.id].generation, 1);
+  assert.throws(() => f.ledger.freeze(certificate, settings), /bond_reserved/);
+  assert.deepEqual(f.ledger.read(), closed);
+});
+
+test('a late member keeps its saved barrier when a certificate names different pieces', () => {
+  const f = fixture(), second = fixture({ store: f.store, nonce: 3 });
+  const input = { operationId: hex(91), pieces: f.reservation.pieces, acceptedAt: 500 };
+  f.ledger.prepareFreeze(input);
+  const saved = f.ledger.read();
+  const freeze = pieces => cert('freeze', { ...input, pieces, acceptedAt: 300, withdrawDelaySec: 86400 });
+  const both = [...input.pieces, ...second.reservation.pieces].sort((a, b) => a.unitId.localeCompare(b.unitId));
+  for (const pieces of [second.reservation.pieces, both]) {
+    assert.throws(() => f.ledger.freeze(freeze(pieces), settings), /Withdrawal operation reused/);
+    assert.deepEqual(f.ledger.read(), saved);
+  }
+  assert.equal(f.ledger.freeze(freeze(input.pieces), settings).availableAt, 86700);
+});
+
+test('withdrawal preparation and commit keep pieces in their original epoch', () => {
+  const f = fixture(), scope = { ...context, epoch: { ...context.epoch, id: hex(94) } };
+  const successor = fixture({ store: f.store, scope, nonce: 3 });
+  const pieces = [...f.reservation.pieces, ...successor.reservation.pieces].sort((a, b) => a.unitId.localeCompare(b.unitId));
+  const input = { operationId: hex(91), pieces, acceptedAt: 500 };
+  const funded = f.ledger.read();
+  assert.throws(() => f.ledger.prepareFreeze(input), /bond_reserved/);
+  assert.throws(() => f.ledger.freeze(cert('freeze', { ...input, withdrawDelaySec: 86400 }), settings), /bond_reserved/);
+  assert.deepEqual(f.ledger.read(), funded);
+
+  const original = { ...input, pieces: f.reservation.pieces };
+  f.ledger.prepareFreeze(original);
+  assert.throws(() => successor.ledger.freeze(cert('freeze', { ...original, acceptedAt: 300, withdrawDelaySec: 86400 }, scope), settings), /bond_reserved/);
+  assert.equal(f.ledger.freeze(cert('freeze', { ...original, acceptedAt: 300, withdrawDelaySec: 86400 }), settings).availableAt, 86700);
+  assert.equal(successor.ledger.read().pieces[successor.id].state, 'free');
 });

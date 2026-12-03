@@ -204,7 +204,8 @@ export class StakeLedger {
     }
     for (const ref of b.pieces) {
       const p = record.pieces[ref.unitId];
-      if (!p || p.state !== 'free' || p.generation !== ref.generation || p.withdrawal || p.decisionVote ||
+      if (!p || p.descriptor.epochId !== this.context.epoch.id || p.state !== 'free' ||
+          p.generation !== ref.generation || p.withdrawal || p.decisionVote ||
           p.returnIntent && p.returnIntent !== b.operationId) throw new Error('bond_reserved');
     }
     for (const ref of b.pieces) { const p = record.pieces[ref.unitId]; p.state = 'withdrawing'; p.withdrawal = b.operationId; }
@@ -225,17 +226,21 @@ export class StakeLedger {
     this.save(record); return { operationId, unitIds };
   }
 
+  // A late member can adopt an earlier time certified by three members. A local
+  // reservation still blocks adoption while open and advances the generation on closure.
   freeze(certificate, settings) {
     const delay = settingsSchema.parse(settings).stake.withdrawDelaySec, fact = this.fact(certificate, 'freeze');
     const b = z.object({ operationId: hex, pieces: references, acceptedAt: uint, withdrawDelaySec: uint }).strict().parse(fact.body);
     if (b.withdrawDelaySec !== delay) throw new Error('Withdrawal delay differs from signed policy');
     const record = this.read(), prior = record.withdrawals[b.operationId];
     if (prior) { if (prior.hash !== factDigest(fact)) throw new Error('Withdrawal operation reused'); return prior; }
+    const own = record.freezeVotes?.[b.operationId];
+    if (own && stableJSON(own.pieces) !== stableJSON(b.pieces)) throw new Error('Withdrawal operation reused');
     for (const ref of b.pieces) {
       const p = record.pieces[ref.unitId];
-      if (!p || p.generation !== ref.generation || p.decisionVote ||
-          !(p.state === 'free' && !p.withdrawal || p.state === 'withdrawing' && p.withdrawal === b.operationId &&
-            record.freezeVotes?.[b.operationId]?.acceptedAt <= b.acceptedAt)) throw new Error('bond_reserved');
+      if (!p || p.descriptor.epochId !== this.context.epoch.id || p.generation !== ref.generation || p.decisionVote ||
+          !(p.state === 'free' && !p.withdrawal || p.state === 'withdrawing' && p.withdrawal === b.operationId && own))
+        throw new Error('bond_reserved');
     }
     const availableAt = b.acceptedAt + delay; uint.parse(availableAt);
     for (const ref of b.pieces) { const p = record.pieces[ref.unitId]; p.state = 'withdrawing'; p.withdrawal = b.operationId; p.availableAt = availableAt; }

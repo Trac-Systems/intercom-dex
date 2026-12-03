@@ -37,6 +37,41 @@ test('stake transport ignores a correctly signed response from the wrong signer'
   await assert.rejects(client.request(b.publicKey, 'status'), /timed out/); client.stop();
 });
 
+test('stake member logs sender, public, expired and handler counts once per active minute without request details', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const bridge = new EventEmitter(), logs = [], replies = [];
+  bridge.join = async () => {}; bridge.send = async (_ch, frame) => { replies.push(frame); };
+  let now = 100, sequence = 0;
+  const { promise: held, resolve: release } = Promise.withResolvers();
+  const service = new StakeTransport({ bridge, identity: b, now: () => now, allowPagingPeer: key => key === c.publicKey,
+    log: (...args) => logs.push(args), handle: async method => { if (method === 'refuse') throw new Error('private reason'); await held; return {}; } });
+  await service.start(); t.after(() => service.stop());
+  const request = (who, patch = {}) => service.receive(sealStakeMessage({ ...input, id: (++sequence).toString(16).padStart(64, '0'),
+    body: { text: 'private payload' }, ...patch }, who.secretKey));
+  await request(a, { method: 'refuse' });
+  await request(a, { at: 54 });
+  const publicSenders = [a, ...Array.from({ length: 7 }, (_, i) => identity(10 + i))], other = identity(30);
+  const inbox = publicSenders.flatMap(who => Array.from({ length: 4 }, () => request(who)));
+  await request(a); await request(other);
+  inbox.push(...Array.from({ length: 16 }, () => request(c)));
+  await request(c);
+  assert.equal(logs.length, 0); assert.equal(replies.length, 1);
+  t.mock.timers.tick(59999); assert.equal(logs.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][0], 'stake request drops and refusals');
+  assert.deepEqual(JSON.parse(logs[0][1]), { reasons: { handlerRefused: 1, expired: 1, senderLimit: 2, publicLimit: 1 }, senders: {
+    [a.publicKey.slice(0, 4)]: { handlerRefused: 1, expired: 1, senderLimit: 1 },
+    [c.publicKey.slice(0, 4)]: { senderLimit: 1 }, [other.publicKey.slice(0, 4)]: { publicLimit: 1 },
+  } });
+  t.mock.timers.tick(60000); assert.equal(logs.length, 1);
+  now += 46; release(); await Promise.all(inbox);
+  t.mock.timers.tick(60000); assert.equal(logs.length, 2);
+  assert.deepEqual(JSON.parse(logs[1][1]).reasons, { expired: 48 });
+  assert.equal(replies.length, 1);
+  service.stop(); t.mock.timers.tick(60000); assert.equal(logs.length, 2);
+});
+
 const randomBody = () => ({ text: randomBytes(300000).toString('base64'), unicode: '🦦é漢' });
 import { randomBytes } from 'node:crypto';
 import { stableJSON, sha256Hex } from '../../../src/core/canonical.js';
