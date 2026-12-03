@@ -22,6 +22,9 @@ export function tnkShort(count, reserve, fee, free) {
 }
 const positive = x => typeof x === 'string' && /^[1-9][0-9]{0,30}$/.test(x);
 export const FUNDING_AT_ONCE = 8;
+const REDELIVERED = new Set(['fundedCommit', 'freezeCommit', 'release', 'collectedCommit', 'refundCommit']);
+export const REDELIVERY_FIRST_MS = 60_000, REDELIVERY_MAX_WAIT_MS = 3_600_000, REDELIVERY_GIVE_UP_MS = 14 * 86_400_000;
+const REDELIVERY_PAGE = 16, REDELIVERY_MAX = 500;
 // Deposit pieces released because their key setup failed: nothing was sent to them.
 const notDeposited = op => op.pieces.some(p => p.abandoned)
   ? { notDeposited: op.pieces.filter(p => p.abandoned).reduce((n, p) => n + BigInt(p.descriptor.principalReset), 0n).toString() } : {};
@@ -38,9 +41,46 @@ export class StakeClient {
   }
   async all(method, body, members = this.context().epoch.members) {
     const results = await Promise.allSettled(members.map(m => this.request(m.dexKey, method, body)));
-    const good = results.flatMap((r, i) => r.status === 'fulfilled' && (!r.value?.from || r.value.from === members[i].dexKey) ? [r.value] : []);
+    const answered = (r, i) => r.status === 'fulfilled' && (!r.value?.from || r.value.from === members[i].dexKey);
+    const good = results.flatMap((r, i) => answered(r, i) ? [r.value] : []);
     if (good.length < 3) throw new Error(`Stake quorum unavailable for ${method}: ${results.find(r => r.status === 'rejected')?.reason?.message ?? ''}`);
+    if (REDELIVERED.has(method) && good.length < members.length)
+      this.queueRedelivery(method, body, members.filter((m, i) => !answered(results[i], i)).map(m => m.dexKey));
     return good;
+  }
+  // A commit counts once three members applied it, and a member that missed it was never asked again: its ledger then
+  // differed for good, and a seller whose members disagree gets no matching stake check (b78c, 11-07..12-03, 12
+  // sellers). Each such commit is a certificate the other members already signed, so it is sent to the members that
+  // missed it again until they apply it: after 1 minute, then at doubling intervals up to an hour, for 14 days.
+  queueRedelivery(method, body, missing) {
+    const all = this.store.get('stake-redelivery') ?? {}, key = sha256Hex(stableJSON({ method, body })).slice(0, 32);
+    const prior = all[key];
+    all[key] = { method, body, missing: [...new Set([...(prior?.missing ?? []), ...missing])], since: prior?.since ?? Date.now(),
+      tries: prior?.tries ?? 0, nextAt: Date.now() + REDELIVERY_FIRST_MS };
+    const keys = Object.keys(all);
+    if (keys.length > REDELIVERY_MAX) for (const k of keys.sort((a, b) => all[a].since - all[b].since).slice(0, keys.length - REDELIVERY_MAX)) delete all[k];
+    this.store.put('stake-redelivery', all);
+  }
+  async redeliver(now = Date.now()) {
+    const all = this.store.get('stake-redelivery');
+    if (!all) return;
+    const due = Object.entries(all).filter(([, e]) => e.nextAt <= now).sort((a, b) => a[1].nextAt - b[1].nextAt).slice(0, REDELIVERY_PAGE);
+    for (const [key, entry] of due) {
+      const results = await Promise.allSettled(entry.missing.map(dexKey => this.request(dexKey, entry.method, entry.body)));
+      const still = entry.missing.filter((dexKey, i) => results[i].status !== 'fulfilled' || (results[i].value?.from && results[i].value.from !== dexKey));
+      const current = this.store.get('stake-redelivery') ?? {};
+      if (!current[key]) continue;
+      if (!still.length) { delete current[key]; this.log('stake commit delivered late', entry.method, `${entry.missing.length} member(s)`); }
+      else if (now - entry.since > REDELIVERY_GIVE_UP_MS) {
+        delete current[key];
+        this.log('stake commit not delivered', entry.method, still.map(k => k.slice(0, 8)).join(','),
+          String(results.find(r => r.status === 'rejected')?.reason?.message ?? '').slice(0, 120));
+      } else {
+        const tries = entry.tries + 1;
+        current[key] = { ...entry, missing: still, tries, nextAt: now + Math.min(REDELIVERY_MAX_WAIT_MS, REDELIVERY_FIRST_MS * 2 ** tries) };
+      }
+      this.store.put('stake-redelivery', current);
+    }
   }
   async certificate(method, body, kind) {
     return matchingCertificate(await this.all(method, body), this.context(), kind);
@@ -202,6 +242,7 @@ export class StakeClient {
   }
   recover() { return this.run(async () => {
     await this.recoverRetirements();
+    await this.redeliver().catch(e => this.log('stake commit redelivery waiting', String(e?.message ?? e).slice(0, 160)));
     let op = this.store.get('stake-client-operation');
     if (op && !op.done) return this.advance(op);
     if (!this.registry()?.sellerBond) return;

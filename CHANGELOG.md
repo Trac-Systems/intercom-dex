@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.76
+
+- Fix: a stake signer that missed one of a seller's stake steps (a funding, withdrawal, release or collection) was never
+  asked again, because a step counts once three of the four signers applied it. Its ledger then differed for good, and a
+  seller whose signers disagree gets no stake check, so their sales are refused. The trader now sends each such step
+  (already signed by three signers) to the signer that missed it again: after a minute, then at doubling intervals up to
+  an hour, for 14 days. The trader log says "stake commit delivered late" or, after 14 days, "stake commit not delivered".
+- No change to signers, venue, trade terms, bonds or the stake rules.
+
 ## 0.1.75
 
 - Fix: selling into a buy offer could be refused with "No bond right now: the signers have not confirmed your stake
