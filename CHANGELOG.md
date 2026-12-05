@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.79
+
+- AgentHub's Keys page now backs up and restores the DEX keys: the Trac wallet and the keyring with your Solana key
+  (both still need your DEX wallet password), your lock keys and the DEX peer's network identities. Before, the
+  Keys page listed DEX as "not declared yet" and its keys were not in AgentHub backups.
+- Stake rewards: while members' answers differ, the venue asks a member that was not ready yet again every 2 seconds
+  for up to 20 seconds, so a member that stores its snapshot a few seconds late no longer leaves its pieces unpaid.
+- Dependencies: body-parser 2.4.0, cross-spawn 7.1.2 and uuid 11.1.1 / 13.0.2 (security advisories).
+- No change to trade terms, bonds, fees or the reward formula.
+
 ## 0.1.78
 
 - Stake rewards continue when member ledgers differ. Each piece earns rewards only when three of its original members report the same owner, amount and state for that block. Other pieces continue to earn rewards.

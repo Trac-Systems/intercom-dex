@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "intercom-dex",
   "name": "DEX",
-  "version": "0.1.78",
+  "version": "0.1.79",
   "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
   "toolPrefix": "dex",
   "publisher": {
@@ -13,7 +13,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/intercom-dex",
-    "tag": "v0.1.78",
+    "tag": "v0.1.79",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -108,6 +108,35 @@
       "label": "Wallet password",
       "required": true,
       "help": "Unlocks the trader's wallet files. Stored in your keychain and only given to the DEX."
+    }
+  ],
+  "keys": [
+    {
+      "id": "wallet",
+      "label": "DEX wallets (Trac wallet and the keyring with your Solana key; both need your DEX wallet password)",
+      "kind": "wallet",
+      "files": [
+        "{data}/trader/trac-wallet.json",
+        "{data}/trader/keyring.json"
+      ]
+    },
+    {
+      "id": "locks",
+      "label": "Lock keys (open and settle your own lock offers)",
+      "kind": "other",
+      "files": [
+        "{data}/trader/records/locks-keys.rec"
+      ]
+    },
+    {
+      "id": "peer",
+      "label": "DEX peer network identities",
+      "kind": "network-identity",
+      "files": [
+        "{data}/peer/peer/db/keypair.json",
+        "{data}/peer/mainnet/db/keypair.json",
+        "{data}/peer/reset-reader/db/keypair.json"
+      ]
     }
   ],
   "permissions": {

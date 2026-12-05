@@ -17,7 +17,7 @@ const key = secret => Buffer.from(ed25519.getPublicKey(secret)).toString('hex');
 const certificate = (context, kind, body) => secrets.slice(0, 3).map(secret =>
   signFact({ ...inventoryFact(context, body), kind }, secret));
 const inventoryAt = (block, context) => verifyCheckpointInventory(block, context, [], block.headCertificate[0].fact.body).fact;
-async function fixture({ payAll = false } = {}) {
+async function fixture({ payAll = false, inventoryRetry } = {}) {
   const policy = registryPolicy({ networkId: 1, venueKey: key(venueSecret), epochId: h(8) });
   policy.rewardService = { dexKey: key(payoutSecret), tracAddr: tracAddress(h(4)) };
   if (payAll) {
@@ -43,7 +43,7 @@ async function fixture({ payAll = false } = {}) {
     registry: () => registry, clock, blockClock, price, offers: () => offers, balances: async () => ({ RESET: '1000000000', TNK: '1000000000', feeTnk: '1' }) }));
   const venueLogs = [];
   const store = memoryStore(), venue = new RewardCheckpoints({ store, identity: { publicKey: context.venueKey, secretKey: venueSecret },
-    registry: () => registry, clock, blockClock, price, venue: true, offers: () => offers,
+    registry: () => registry, clock, blockClock, price, venue: true, offers: () => offers, inventoryRetry,
     log: (message, detail) => venueLogs.push({ message, ...JSON.parse(detail) }),
     request: (to, method, body) => signers[context.epoch.members.findIndex(m => m.dexKey === to)].handle(method, body, context.venueKey) });
   const observe = () => Promise.all([venue, ...signers].map(s => s.observe()));
@@ -230,6 +230,50 @@ test('three matching checkpoint members finish without waiting for an old or sil
     assert.equal(block.headCertificate.length, 3);
     assert.equal(inventoryAt(block, f.context).body.height, 1);
   } finally { clearTimeout(timer); }
+});
+
+// Live 12-04 (978676/978677/978680): one member stored its snapshot 2-4 s after the venue asked and refused. The venue
+// built the proof from the other three, one of which lacked 36 pieces, so 8 accounts got nothing at those heights.
+test('a member asked before its snapshot is asked again while the answers differ, so no piece is left out', async () => {
+  const f = await fixture({ inventoryRetry: { delayMs: 20, untilMs: 2000 } }), late = f.context.epoch.members[0].dexKey;
+  f.piece(10, tracAddress(h(43)), { absent: [3] });
+  await f.setHeight(2);
+  const original = f.venue.request;
+  let refusals = 2;
+  f.venue.request = (to, method, body) => {
+    if (to === late && method === 'rewardOriginalInventory' && refusals > 0) { refusals--; return Promise.reject(new Error('Original block inventory unavailable')); }
+    return original(to, method, body);
+  };
+  const block = await f.request('rewardBlock', { height: 2 });
+  assert.equal(refusals, 0);
+  assert.equal(block.inventoryProof[0].votes.length, 4);
+  assert.deepEqual(inventoryAt(block, f.context).body.accounts.flatMap(a => a.pieces.map(p => p.unitId)).sort(), [9, 10].map(h));
+  const differences = f.venueLogs.at(-1);
+  assert.equal(differences.omittedPieces, 0); assert.equal(differences.omittedAccounts, 0);
+});
+
+test('a member that keeps refusing is asked only until the retry window ends, and matching answers never wait for it', async () => {
+  const f = await fixture({ inventoryRetry: { delayMs: 20, untilMs: 150 } }), late = f.context.epoch.members[0].dexKey;
+  f.piece(10, tracAddress(h(43)), { absent: [3] });
+  await f.setHeight(2);
+  const original = f.venue.request;
+  let asked = 0;
+  f.venue.request = (to, method, body) => {
+    if (to === late && method === 'rewardOriginalInventory') { asked++; return Promise.reject(new Error('Original block inventory unavailable')); }
+    return original(to, method, body);
+  };
+  const block = await f.request('rewardBlock', { height: 2 });
+  assert.ok(asked >= 2 && asked <= 9, `asked ${asked} times`);
+  assert.equal(block.inventoryProof[0].votes.length, 3);
+  assert.equal(f.venueLogs.at(-1).omittedPieces, 1);
+
+  const g = await fixture({ inventoryRetry: { delayMs: 5000, untilMs: 20000 } }), silent = g.context.epoch.members[3].dexKey;
+  const before = g.venue.request;
+  g.venue.request = (to, method, body) => to === silent && method === 'rewardOriginalInventory' ? Promise.reject(new Error('not yet')) : before(to, method, body);
+  const started = Date.now();
+  const matching = await g.request('rewardBlock', { height: 1 });
+  assert.ok(Date.now() - started < 2000, 'matching answers waited for the retry');
+  assert.equal(matching.inventoryProof[0].votes.length, 3);
 });
 
 test('a venue retry uses the same inventory proof after current members saved votes but replies were lost', async () => {

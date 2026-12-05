@@ -27,29 +27,39 @@ function firstQuorum(requests, select) {
   });
 }
 
-function collectInventoryVotes(context, head, request) {
+// Members store their own snapshot a few seconds after the block, at slightly different moments. A member asked
+// too early refuses. While the answers so far differ, a refusing member is asked again (bounded by retry.untilMs),
+// because a proof built from three differing answers leaves every piece without three matches unpaid.
+function collectInventoryVotes(context, head, request, retry = { delayMs: 2000, untilMs: 20000 }) {
   return new Promise((resolve, reject) => {
-    const votes = [];
+    const votes = [], deadline = Date.now() + retry.untilMs;
     let remaining = context.epoch.members.length, settled = false, grace;
     const finish = () => {
       settled = true; clearTimeout(grace);
       if (votes.length < 3) reject(new Error('Three original reward inventory observations are required'));
       else resolve(votes.sort((a, b) => a.from.localeCompare(b.from)));
     };
+    const ask = dexKey => Promise.resolve().then(() => request(dexKey, 'rewardOriginalInventory', { ...head, epochId: context.epoch.id, pieceQuorum: true }))
+      .then(vote => { verifyInventoryObservation(vote, context, head, dexKey); return vote; })
+      .catch(async error => {
+        if (settled || Date.now() + retry.delayMs > deadline) throw error;
+        await new Promise(r => setTimeout(r, retry.delayMs));
+        if (settled) throw error;
+        return ask(dexKey);
+      });
     for (const { dexKey } of context.epoch.members) {
-      Promise.resolve().then(() => request(dexKey, 'rewardOriginalInventory', { ...head, epochId: context.epoch.id, pieceQuorum: true }))
-        .then(vote => {
-          if (settled) return;
-          verifyInventoryObservation(vote, context, head, dexKey); votes.push(vote);
-          // A fourth vote can change the paid set only if the first three differ. Give it a short window
-          // to report a difference when the paid set is already known, without waiting for a silent member.
-          if (votes.length === 3) {
-            const digest = factDigest(votes[0].fact);
-            if (votes.slice(1).every(v => factDigest(v.fact) === digest)) grace = setTimeout(finish, 250);
-          }
-        }).catch(() => { /* An unavailable or invalid response has no vote. */ }).finally(() => {
-          if (--remaining === 0 && !settled) finish();
-        });
+      ask(dexKey).then(vote => {
+        if (settled) return;
+        votes.push(vote);
+        // A fourth vote can change the paid set only if the first three differ. Give it a short window
+        // to report a difference when the paid set is already known, without waiting for a silent member.
+        if (votes.length === 3) {
+          const digest = factDigest(votes[0].fact);
+          if (votes.slice(1).every(v => factDigest(v.fact) === digest)) grace = setTimeout(finish, 250);
+        }
+      }).catch(() => { /* An unavailable or invalid response has no vote. */ }).finally(() => {
+        if (--remaining === 0 && !settled) finish();
+      });
     }
   });
 }
@@ -57,8 +67,8 @@ function collectInventoryVotes(context, head, request) {
 // Checkpoints are taken only at the current signed RESET height. An unavailable
 // historical checkpoint is never reconstructed from today's inventory or book.
 export class RewardCheckpoints {
-  constructor({ store, identity, registry, price, clock, blockClock, request, offers = () => [], balances, venue = false, log = () => {} }) {
-    Object.assign(this, { store, identity, registry, price, clock, blockClock, request, offers, balances, venue, log }); this.queue = Promise.resolve();
+  constructor({ store, identity, registry, price, clock, blockClock, request, offers = () => [], balances, venue = false, log = () => {}, inventoryRetry }) {
+    Object.assign(this, { store, identity, registry, price, clock, blockClock, request, offers, balances, venue, log, inventoryRetry }); this.queue = Promise.resolve();
   }
   handle(method, input, from) {
     if (method === 'rewardOriginalInventory') return this.apply(method, input, from);
@@ -119,7 +129,7 @@ export class RewardCheckpoints {
   async completeInventory(head, context, retained) {
     const proof = [];
     for (const original of [context, ...retained]) {
-      const votes = await collectInventoryVotes(original, head, this.request);
+      const votes = await collectInventoryVotes(original, head, this.request, this.inventoryRetry);
       proof.push({ epochId: original.epoch.id, votes });
     }
     return { proof, ...verifyInventoryProof(proof, context, retained, head) };
