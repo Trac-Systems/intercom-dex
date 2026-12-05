@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.80
+
+- Dependencies: underscore 1.13.8 (GHSA-qpx9-hpmf-5gmw), pinned under jsonpath, which snarkjs's command-line tool
+  pulls in through bfj. The DEX itself never loads it; the pin only removes the advisory.
+- No change to trade terms, bonds, fees, proofs or the reward formula; apps on 0.1.79 or older keep trading.
+
 ## 0.1.79
 
 - AgentHub's Keys page now backs up and restores the DEX keys: the Trac wallet and the keyring with your Solana key

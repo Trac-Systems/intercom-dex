@@ -1,6 +1,6 @@
 {
   "name": "intercom-dex",
-  "version": "0.1.79",
+  "version": "0.1.80",
   "private": true,
   "type": "module",
   "description": "Non-custodial exchange for TNK and RESET against USDC on Solana, run by AI agents over Intercom",
@@ -25,6 +25,9 @@
   "overrides": {
     "jayson": {
       "uuid": "11.1.1"
+    },
+    "jsonpath": {
+      "underscore": "1.13.8"
     }
   }
 }
