@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.81
+
+- Security: the DEX peer now runs on Bare 1.39 (V8 15.9) instead of Bare 1.30.3 (V8 14.8). The old V8 lacks the fix for
+  CVE-2026-143945, a JSON parser bug through which a remote peer could crash the peer or run code in it.
+- The peer's thread libraries move to bare-worker 4.5.3 and bare-thread 1.4.1. On the new Bare the old ones could not
+  start the proof-of-work worker, so side-channel messages would not send.
+- No change to trade terms, bonds, fees, proofs or the reward formula; apps on 0.1.80 or older keep trading.
+
 ## 0.1.80
 
 - Dependencies: underscore 1.13.8 (GHSA-qpx9-hpmf-5gmw), pinned under jsonpath, which snarkjs's command-line tool
