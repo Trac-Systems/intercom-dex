@@ -8,6 +8,7 @@ import { hiddenInput } from '../wallets/input.js';
 import { acquireLock, alive, lockAlive, readLock, releaseLock, saveLock, requestStop } from './lock.js';
 import { logPaths, tailLog } from './logs.js';
 import { ensureFirstStartConfig, HUB_PASSWORD_REQUIRED } from './first-start.js';
+import { readHomeRouter } from '../../peer/runtime/network-settings.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 export function traderConfig(configFile, { allowMissing = false } = {}) {
@@ -81,7 +82,8 @@ export async function statusDex(configFile, { request = lifecycleCall, isAlive =
   const record = config && readLock(config.dataDir);
   const result = { running: false, phase: record ? 'stale' : 'stopped', logs: logPaths(config?.dataDir ?? join(dirname(configFile), 'trader')), versions: record?.versions ?? null,
     pids: record ? { supervisor: record.pid, peer: record.peerPid ?? null, trader: record.traderPid ?? null } : null, signers: [], dashboard: null,
-    restarts: record?.restarts ?? 0, lastExit: record?.lastExit ?? null, trades: [] };
+    restarts: record?.restarts ?? 0, lastExit: record?.lastExit ?? null, trades: [],
+    homeRouter: config ? readHomeRouter(config.dataDir) ?? false : false };
   if (!record || !lockAlive(record, isAlive)) return result;
   result.phase = record.stopRequested ? 'stopping' : record.phase;
   if (!record.traderPid) return result;
@@ -89,7 +91,7 @@ export async function statusDex(configFile, { request = lifecycleCall, isAlive =
     const info = await request(config, 'GET', '/lifecycle');
     if (info.id !== record.id || info.pid !== record.traderPid || info.dataDir !== realpathSync(config.dataDir)) throw new Error('Control API belongs to another DEX instance');
     return { ...result, running: !record.stopRequested && !info.stopping && record.phase === 'running' && isAlive(record.peerPid) && isAlive(record.traderPid),
-      phase: info.stopping ? 'stopping' : result.phase,
+      phase: info.stopping ? 'stopping' : result.phase, homeRouter: info.homeRouter === true,
       versions: { ...record.versions, trader: info.software, node: info.node }, signers: info.signers, dashboard: info.dashboard, blockers: info.blockers,
       ...(Number.isInteger(info.openTrades) ? { openTrades: info.openTrades } : {}),
       trades: info.trades ?? [], ...(info.stake ? { stake: info.stake } : {}), ...(info.rewards ? { rewards: info.rewards } : {}), warnings: info.warnings ?? [] };

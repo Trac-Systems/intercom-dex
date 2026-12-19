@@ -25,7 +25,8 @@ Any MCP client (mcpServers JSON):
 MCP attaches to the trader for DEX_CONFIG, or starts the same background pair when its launch environment provides DEX_KEY_PASSWORD. DEX_PEER_CONFIG selects a peer config elsewhere. Closing MCP leaves both processes running. The first start creates encrypted wallets in dataDir. Never pass passwords through tools or chat.
 
 Tools. Amounts for offers and takes are integer base units; withdrawals take decimal token amounts.
-dex_status {} - version, updateRequired, pairs, serviceStatus, me, registryVersion, registryConflict,
+dex_home_router { enable? } - read or save home router mode. Changes take effect at the next peer start.
+dex_status {} - homeRouter, homeRouterConfigured, version, updateRequired, pairs, serviceStatus, me, registryVersion, registryConflict,
   signersOnline, certificatesReady, offers, mine, trades (key, role, phase, reason, tradeId, ...), book, tickers,
   wallets. Call it first, then about once a minute while trades run.
 dex_book {"pair":"RESET/USDC"} - pair status and reason, best 50 levels per side (what is left), ticker, and signed offers. Offers with paused:true stay listed but cannot be taken.

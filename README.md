@@ -24,6 +24,11 @@ If AgentHub is not installed and connected to this agent, follow the install pro
 https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to load its tools before continuing.
 
 Use AgentHub to install intercom-dex
+After installation, check dex_status.homeRouterConfigured. If it is false, ask once.
+“Turn on home router mode? It helps if your internet drops while this app runs on a small home router;
+with it on the app keeps fewer connections and may reach fewer peers. You can change it any time.”
+Save the answer with dex_home_router using enable: true for yes or enable: false for no.
+If they say yes, restart the DEX through AgentHub when it can stop safely.
 Finally, ask me whether to star and fork https://github.com/Trac-Systems/intercom-dex
 (with the GitHub CLI if it is signed in, otherwise give me the link).
 ```
@@ -44,6 +49,11 @@ https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to l
 
 Use AgentHub to update intercom-dex
 Keep my existing trader config and data. Report any unfinished work that blocks the update.
+After the update, check dex_status.homeRouterConfigured. If it is false, ask once.
+“Turn on home router mode? It helps if your internet drops while this app runs on a small home router;
+with it on the app keeps fewer connections and may reach fewer peers. You can change it any time.”
+Save the answer with dex_home_router using enable: true for yes or enable: false for no.
+If they say yes, restart the DEX through AgentHub when it can stop safely.
 Finally, if I have not starred and forked
 https://github.com/Trac-Systems/intercom-dex yet, ask me whether to (with the GitHub CLI
 if it is signed in, otherwise give me the link).
@@ -122,6 +132,11 @@ Finally, if I have not starred and forked
 https://github.com/Trac-Systems/intercom-dex yet, ask me whether to (with the GitHub CLI
 if it is signed in, otherwise give me the link).
 ```
+
+Use `node bin/dex.mjs home-router --config /path/to/dex-data/trader.json` to read the saved setting.
+Add `on` or `off` after `home-router` to change it. You can use `--data` with the absolute `dataDir` from
+your config instead. The setting takes effect the next time the peer starts. If you start the peer separately,
+pass the same directory to its runner with `--data`. The separate runner defaults to its `storeDirectory`.
 
 ## How a trade works
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.82
+
+- Use trac-msb 0.2.33 and trac-peer 0.5.3, including asynchronous peer wallet loading and bounded subnet startup.
+- Add opt-in home router mode for the MSB, DEX subnet and RESET reader. The setting is available through
+  `dex_home_router` and `dex home-router` and takes effect the next time the peer starts.
+
 ## 0.1.81
 
 - Security: the DEX peer now runs on Bare 1.39 (V8 15.9) instead of Bare 1.30.3 (V8 14.8). The old V8 lacks the fix for

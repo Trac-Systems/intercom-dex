@@ -42,8 +42,11 @@ registerWalletTools(server, call);
 registerChatTools(server, call);
 registerLocksTools(server, call);
 registerStakeTools(server, call);
-server.registerTool('dex_status', { description: 'This trader: addresses, offers and pause reasons, trades with delivery deadlines and amounts at risk, stake, rewards, warnings, registry pairs and update required status' },
+server.registerTool('dex_status', { description: 'This trader: home router mode, addresses, offers and pause reasons, trades with delivery deadlines and amounts at risk, stake, rewards, warnings, registry pairs and update required status' },
   async () => text(await call('GET', '/status')));
+server.registerTool('dex_home_router', { description: 'Read or set home router mode. The saved setting takes effect the next time the DEX peer starts.',
+  inputSchema: { enable: z.boolean().optional() } },
+  async ({ enable }) => text(await (enable === undefined ? call('GET', '/home-router') : call('POST', '/home-router', { enable }))));
 server.registerTool('dex_book', { description: 'Reconstructed best 50 price levels per side, 24 h ticker, and fresh other-maker offers with venue remaining sizes for a pair', inputSchema: { pair } },
   async ({ pair: p }) => { const s = await call('GET', '/status'); return text({ pair: s.pairs.find(pair => pair.pair === p) ?? null,
     book: s.book[p] ?? null, ticker: s.tickers[p] ?? null, offers: s.offers.filter(o => o.pair === p) }); });
