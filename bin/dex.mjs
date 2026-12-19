@@ -37,6 +37,7 @@ import { createFeeReader } from '../src/solana/fee-reader.js';
 import { checkProofFiles } from '../src/proof/lockproof.js';
 import { createProvingKeyPreparation } from '../src/proof/preparation.js';
 import { resolveNetwork, checkPeerProfile } from '../src/net/profile.js';
+import { homeRouterSetting } from '../src/net/network-settings.js';
 import { startDashboard } from '../src/dashboard/server.js';
 import { startMarketFeed } from '../src/market-feed/runtime.js';
 import { controlHandler } from '../src/roles/control.js';
@@ -49,7 +50,7 @@ import { exitAfterOutput } from '../src/lifecycle/stdio.js';
 import { validateSeller, strikeSettings } from '../src/roles/signer-strikes.js';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-  help: { type: 'boolean' }, config: { type: 'string' }, out: { type: 'string' }, asset: { type: 'string' }, amount: { type: 'string' }, to: { type: 'string' },
+  help: { type: 'boolean' }, config: { type: 'string' }, data: { type: 'string' }, out: { type: 'string' }, asset: { type: 'string' }, amount: { type: 'string' }, to: { type: 'string' },
   'import-solana': { type: 'string' }, 'import-trac-mnemonic': { type: 'boolean' }, 'import-reset-keystore': { type: 'string' },
   'trade-fee': { type: 'string' }, 'signer-share': { type: 'string' }, bps: { type: 'string' },
   'authority-keypair': { type: 'string' }, yes: { type: 'boolean' }, from: { type: 'string' }, mint: { type: 'string' },
@@ -58,7 +59,16 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   seller: { type: 'string' }, buyer: { type: 'string' }, identity: { type: 'string' },
   'passphrase-file': { type: 'string' }, journal: { type: 'string' },
 } });
-if (values.help) { console.log(STAKE_HELP); await exitAfterOutput(0); }
+const homeRouterUsage = 'Usage: dex home-router [on|off] --data <absolute directory> or --config <absolute path>';
+if (values.help) { console.log(`${STAKE_HELP}\n${homeRouterUsage}`); await exitAfterOutput(0); }
+if (positionals[0] === 'home-router') {
+  const mode = positionals[1];
+  if (positionals.length > 2 || (mode !== undefined && !['on', 'off'].includes(mode)) ||
+      Object.keys(values).length !== 1 || !isAbsolute(values.config ?? values.data ?? '')) throw new Error(homeRouterUsage);
+  const dataDir = values.data ?? JSON.parse(readFileSync(values.config, 'utf8')).dataDir;
+  console.log(JSON.stringify(homeRouterSetting(dataDir, mode === undefined ? undefined : mode === 'on'), null, 2));
+  await exitAfterOutput(0);
+}
 if (!isAbsolute(values.config ?? '')) throw new Error('--config must be an absolute path');
 const command = ['fee', 'keys', 'strikes', 'signer-backup'].includes(positionals[0]) ? positionals.join(' ') : positionals[0] ?? 'run';
 const allowed = { run: ['first-launch'], setup: ['import-solana', 'import-trac-mnemonic', 'import-reset-keystore'], balances: [], withdraw: ['asset', 'amount', 'to'], export: ['out'],
@@ -67,7 +77,7 @@ const allowed = { run: ['first-launch'], setup: ['import-solana', 'import-trac-m
   'fee set': ['trade-fee', 'signer-share'], 'fee platform': ['bps', 'authority-keypair', 'yes'],
   'strikes list': [], 'strikes clear': ['seller', 'buyer', 'identity'],
   'signer-backup export': ['out', 'passphrase-file'], 'signer-backup verify': ['from', 'passphrase-file'], 'signer-backup restore': ['from', 'passphrase-file', 'journal'] };
-if (!Object.hasOwn(allowed, command) || positionals.length > (command === 'stake' ? 3 : command === 'rewards' || command.includes(' ') || command === 'logs' ? 2 : 1)) throw new Error('Expected start, stop, status, logs, setup, balances, withdraw, export, restore, keys check, fee set, fee platform, fee withdraw-platform, strikes list, strikes clear, signer-backup export|verify|restore, or no command');
+if (!Object.hasOwn(allowed, command) || positionals.length > (command === 'stake' ? 3 : command === 'rewards' || command.includes(' ') || command === 'logs' ? 2 : 1)) throw new Error('Expected start, stop, status, logs, home-router, setup, balances, withdraw, export, restore, keys check, fee set, fee platform, fee withdraw-platform, strikes list, strikes clear, signer-backup export|verify|restore, or no command');
 if (Object.keys(values).some(k => k !== 'config' && !allowed[command].includes(k))) throw new Error('Option does not apply to this command');
 if (['start', 'stop', 'status', 'logs'].includes(command)) {
   try {
@@ -213,6 +223,7 @@ const proofPreparation = prepareProof ? createProvingKeyPreparation(config.proof
 
 const bridge = await new Bridge({ url: config.bridge.url, token: readPrivateFile(config.bridge.tokenFile, 256).trim() }).connect();
 const peerInfo = (await bridge.info()).info;
+let homeRouter = peerInfo.homeRouter === true;
 checkPeerProfile(peerInfo, profile);
 if (!/^[0-9a-f]{64}$/.test(config.servicePeerKey ?? '') || peerInfo.servicePeerKey !== config.servicePeerKey || peerInfo.role !== config.role) {
   throw new Error('Role and peer must agree on role and servicePeerKey');
@@ -230,7 +241,8 @@ if (locksRole) {
   const role = config.role === 'lock-venue' ? new LockVenue({ bridge, identity: keys.identity, store, registryInput: config.registry, rpc, clock: new Clock({ bridge }), log }) :
     new LockSigner({ bridge, identity: keys.identity, box: keys.box, store, serviceKey: config.serviceKey, profile, rpc, log });
   await role.start();
-  if (config.control) createServer(controlHandler({ token: secretFile(config.control.tokenFile), role })).listen(config.control.port, '127.0.0.1');
+  if (config.control) createServer(controlHandler({ token: secretFile(config.control.tokenFile), role,
+    dataDir: config.dataDir, activeHomeRouter: () => homeRouter })).listen(config.control.port, '127.0.0.1');
   console.log('DEX_ROLE_READY ' + JSON.stringify({ role: config.role, lockKey: keys.identity.publicKey, boxKey: keys.box.publicKey }));
   let stopping = false;
   const stop = code => {
@@ -291,6 +303,7 @@ if (locksRole) {
         checkPeerProfile(info, profile);
         if (info.peerPubkey !== peerInfo.peerPubkey || info.role !== config.role || info.servicePeerKey !== config.servicePeerKey)
           throw new Error('Reconnected peer identity does not match');
+        homeRouter = info.homeRouter === true;
       },
       locks: createTraderLocks({ config, bridge, store, keypair, wallet, profile, rpc, wallets: () => wallets }) });
   } else if (config.role === 'payout') {
@@ -326,9 +339,10 @@ if (locksRole) {
   // Local control API (127.0.0.1, bearer token): status for every role; offers and takes for traders.
   if (config.control) {
     const token = secretFile(config.control.tokenFile);
-    const fallback = controlHandler({ token, role, wallets, fees });
+    const activeHomeRouter = () => homeRouter;
+    const fallback = controlHandler({ token, role, wallets, fees, dataDir: config.dataDir, activeHomeRouter });
     const handler = process.env.DEX_LIFECYCLE_ID && config.role === 'trader' ? lifecycleHandler({
-      id: process.env.DEX_LIFECYCLE_ID, config, role, wallets, dashboard: () => dashboardUrl, stop: () => {
+      id: process.env.DEX_LIFECYCLE_ID, config, role, wallets, activeHomeRouter, dashboard: () => dashboardUrl, stop: () => {
         requestStop({ id: process.env.DEX_LIFECYCLE_ID, dataDir: config.dataDir }, { traderPid: process.pid });
         stop(0);
       }, fallback,

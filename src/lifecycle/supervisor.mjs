@@ -95,7 +95,7 @@ export async function superviseDex({ configFile, peerConfig, record }, {
   });
   const traderEnv = { ...env, DEX_LIFECYCLE_ID: record.id, DEX_PASSWORD_NAME: config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD',
     DEX_TRAC_PASSWORD_NAME: config.trac?.passwordEnv ?? config.keyPasswordEnv ?? 'DEX_KEY_PASSWORD' };
-  const peerEnv = { ...env, DEX_MANAGED_PEER: '1', PEAR_RUNNER_STDIN: '0' };
+  const peerEnv = { ...env, DEX_MANAGED_PEER: '1', PEAR_RUNNER_STDIN: '0', DEX_DATA_DIR: record.dataDir };
   for (const key of new Set(['DEX_KEY_PASSWORD', traderEnv.DEX_PASSWORD_NAME, traderEnv.DEX_TRAC_PASSWORD_NAME])) delete peerEnv[key];
   try {
     record.versions = { dex: SOFTWARE, peer: JSON.parse(readFileSync(join(root, 'peer/package.json'))).version, node: process.version };

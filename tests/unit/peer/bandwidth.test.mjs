@@ -205,7 +205,9 @@ test('DHT datagrams and native UDP bytes are counted separately, hooks restore a
   const snapshot = meter.snapshot();
   assert.equal(count(snapshot, 'peer/dht', 'sent'), 16);
   assert.equal(count(snapshot, 'peer/dht', 'received'), 16);
-  assert.ok(count(snapshot, 'peer', 'sent', 'udp') >= 16);
+  // udx-native >= 1.22 (libudx) counts received datagrams in the UDX totals but no longer counts raw socket sends
+  // (trySend/send) in bytesTransmitted; outgoing DHT datagrams are counted by the protocol layer above.
+  assert.ok(count(snapshot, 'peer', 'received', 'udp') >= 16);
   const wrapped = a.trySend;
   await meter.close(); assert.notEqual(a.trySend, wrapped);
 });

@@ -1,6 +1,8 @@
 import { locksControlHandler } from '../dashboard/server.js';
+import { readHomeRouter } from '../../peer/runtime/network-settings.js';
+import { homeRouterSetting } from '../net/network-settings.js';
 // Shared local control handler; the runner binds it only to 127.0.0.1.
-export function controlHandler({ token, role, wallets = null, fees = null }) {
+export function controlHandler({ token, role, wallets = null, fees = null, dataDir, activeHomeRouter }) {
   const routes = {
     ...(role.stakeQuiesce ? { 'POST /stake/quiesce': b => {
       if (Object.keys(b).length) throw new Error('Unknown quiesce field'); return role.stakeQuiesce();
@@ -13,7 +15,16 @@ export function controlHandler({ token, role, wallets = null, fees = null }) {
       'GET /rewards': () => ({ ok: true, rewards: role.stakeView().rewards }),
       'POST /stake/deposit': b => { if (Object.keys(b).some(k => k !== 'amount')) throw new Error('Unknown stake field'); return role.stakeAction({ ...b, action: 'deposit' }); },
       'POST /stake/withdraw': b => { if (Object.keys(b).some(k => k !== 'amount')) throw new Error('Unknown stake field'); return role.stakeAction({ ...b, action: 'withdraw' }); } } : {}),
-    'GET /status': async () => ({ ...role.status(), ...(wallets ? { wallets: await wallets.info({ short: true }) } : {}) }),
+    'GET /status': async () => ({ ...role.status(), ...(dataDir ? {
+      homeRouter: activeHomeRouter(), homeRouterConfigured: readHomeRouter(dataDir) !== undefined,
+    } : {}), ...(wallets ? { wallets: await wallets.info({ short: true }) } : {}) }),
+    ...(dataDir ? {
+      'GET /home-router': () => homeRouterSetting(dataDir),
+      'POST /home-router': input => {
+        if (typeof input?.enable !== 'boolean' || Object.keys(input).length !== 1) throw new Error('Expected { enable: boolean }');
+        return homeRouterSetting(dataDir, input.enable);
+      },
+    } : {}),
     ...(wallets ? { 'GET /wallets': () => wallets.info(), 'POST /withdraw': b => wallets.withdraw(b) } : {}),
     ...(fees ? { 'POST /fee/set': b => fees.set(b), 'POST /fee/platform': b => fees.platform(b) } : {}),
     ...(role.listSellerStrikes ? { 'GET /seller-strikes': () => role.listSellerStrikes(),

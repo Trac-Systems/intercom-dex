@@ -34,6 +34,11 @@ https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to l
 
 Use AgentHub to install intercom-dex
 Before asking me to confirm, follow the trader setup in the README.
+After installation, check dex_status.homeRouterConfigured. If it is false, ask once.
+“Turn on home router mode? It helps if your internet drops while this app runs on a small home router;
+with it on the app keeps fewer connections and may reach fewer peers. You can change it any time.”
+Save the answer with dex_home_router using enable: true for yes or enable: false for no.
+If they say yes, restart the DEX through AgentHub when it can stop safely.
 Finally, ask me whether to star and fork https://github.com/Trac-Systems/intercom-dex
 (with the GitHub CLI if it is signed in, otherwise give me the link).
 ```
@@ -48,6 +53,11 @@ https://github.com/Trac-Systems/agent-hub first. Start a new chat if needed to l
 
 Use AgentHub to update intercom-dex
 Keep my existing trader config and data. Report any unfinished work that blocks the update.
+After the update, check dex_status.homeRouterConfigured. If it is false, ask once.
+“Turn on home router mode? It helps if your internet drops while this app runs on a small home router;
+with it on the app keeps fewer connections and may reach fewer peers. You can change it any time.”
+Save the answer with dex_home_router using enable: true for yes or enable: false for no.
+If they say yes, restart the DEX through AgentHub when it can stop safely.
 Finally, if I have not starred and forked
 https://github.com/Trac-Systems/intercom-dex yet, ask me whether to (with the GitHub CLI
 if it is signed in, otherwise give me the link).
@@ -109,6 +119,7 @@ Arguments: none.
 
 Call it first, then about once a minute while trades run. Fields:
 
+- `homeRouter` is the mode the running peer is using. `homeRouterConfigured` becomes true once the user has saved either answer.
 - `software`, `updateRequired`, `message`: this program's version. `updateRequired: true` with message
   `update required` means the venue's registry needs a newer version. New offers and takes are refused; running
   trades continue. When the venue activates Trac address proofs at minimum 0.1.34, update the app and repost open
@@ -138,6 +149,12 @@ Call it first, then about once a minute while trades run. Fields:
   `committee`, `pair`, `baseAmount` and `quoteAmount`.
 - `book`, `tickers`: the venue's market data per pair.
 - `wallets`: the short form of `dex_wallets` (addresses, balances, minimum fees, payout locks, open withdrawals).
+
+### dex_home_router
+
+Call with `{}` to read the saved mode, or with `{ "enable": true }` to turn it on or `{ "enable": false }` to turn it off.
+The result contains `homeRouter` and `appliesAfterRestart`. The setting takes effect the next time the peer starts.
+Call `dex_status` to see the running mode or to check whether the user has already answered the install or update question.
 
 ### dex_book
 

@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import process from 'process';
-import b4a from 'b4a';
 import PeerWallet from 'trac-wallet';
 import { Peer, Wallet, createConfig, ENV } from 'trac-peer';
 import { ensureTextCodecs } from 'trac-peer/src/textCodec.js';
@@ -22,6 +21,9 @@ import { summarizeApplyLogs } from './reader-scheduling.js';
 import { createReadRecovery } from './read-recovery.js';
 import { createReadMetrics } from './read-metrics.js';
 import { resolveProfile } from '../../src/net/profile-core.js';
+import { walletAt } from './wallet.js';
+import { readHomeRouter } from './network-settings.js';
+import { msbOptions, subnetOptions } from './swarm-config.js';
 
 const hex32 = /^[0-9a-f]{64}$/;
 const FIELDS = new Set(['environment', 'msbBootstrap', 'msbChannel', 'msbDhtBootstrap', 'peerDhtBootstrap',
@@ -44,18 +46,6 @@ export function validateConfig(config) {
     throw new Error('bridge needs {port, tokenFile (absolute)}');
   if (config.relayKeys !== undefined && (!Array.isArray(config.relayKeys) || config.relayKeys.some(x => !hex32.test(x)))) throw new Error('Invalid relay keys');
   if (config.validatorKey !== undefined && !hex32.test(config.validatorKey)) throw new Error('Invalid validatorKey');
-}
-
-async function walletAt(filename, WalletClass, options) {
-  fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
-  const wallet = new WalletClass(options); await wallet.ready;
-  if (fs.existsSync(filename)) wallet.importFromFile(filename, b4a.alloc(0));
-  else {
-    await wallet.generateKeyPair(null, options.derivationPath);
-    wallet.exportToFile(filename, b4a.alloc(0));
-    fs.chmodSync(filename, 0o600);
-  }
-  return wallet;
 }
 
 async function until(fn, label, timeout = 90000) {
@@ -82,6 +72,9 @@ export async function runDexPeer(flags, { makeHandlers, configurePeer } = {}) {
   const config = { ...operational, ...profile.peer, chatRelays: profile.chatRelays };
   config.subnetChannel = subnetChannel(config.storeDirectory, config.subnetChannel);
   validateConfig(config);
+  const dataDir = flags.data ?? process.env.DEX_DATA_DIR ?? config.storeDirectory;
+  if (typeof dataDir !== 'string' || !path.isAbsolute(dataDir)) throw new Error('Absolute peer data directory required');
+  const homeRouter = readHomeRouter(dataDir) === true;
   const transport = peerTransport(config);
   const token = fs.readFileSync(config.bridge.tokenFile, 'utf8').trim();
   if (token.length < 32) throw new Error('Bridge token too short');
@@ -106,10 +99,7 @@ export async function runDexPeer(flags, { makeHandlers, configurePeer } = {}) {
   try {
     await ensureTextCodecs();
     const devnet = config.validatorKey !== undefined;
-    const mc = msbConfig(MSB_ENV[config.environment.toUpperCase()], {
-      bootstrap: config.msbBootstrap, channel: config.msbChannel, dhtBootstrap: config.msbDhtBootstrap,
-      storesDirectory: config.storeDirectory, storeName: 'msb', enableInteractiveMode: false,
-      enableWallet: true, enableRoleRequester: false, enableValidatorObserver: !devnet, enableTxApplyLogs: false });
+    const mc = msbConfig(MSB_ENV[config.environment.toUpperCase()], msbOptions(config, homeRouter));
     if (mc.networkId !== config.msbNetworkId) throw new Error('MSB networkId differs from the network profile');
     const options = { networkPrefix: mc.addressPrefix, derivationPath: mc.derivationPath };
     bus = new MainSettlementBus(mc, await walletAt(mc.keyPairPath, PeerWallet, options)); await bus.ready(); step('msb ready');
@@ -122,11 +112,7 @@ export async function runDexPeer(flags, { makeHandlers, configurePeer } = {}) {
       await bus.network.tryConnect(config.validatorKey, 'validator');
       await until(() => bus.state.getAdminEntry(), 'local MSB synchronized');
     }
-    const pc = createConfig(ENV[config.environment.toUpperCase()], {
-      storesDirectory: config.storeDirectory, storeName: 'peer', bootstrap: null, channel: config.subnetChannel,
-      dhtBootstrap: config.peerDhtBootstrap, txContentHash: 'utf8-strict', enableInteractiveMode: false,
-      replicate: true, enableUpdater: true, enableBackgroundTasks: true, enableTxlogs: false,
-      apiMsgExposed: false, apiTxExposed: false });
+    const pc = createConfig(ENV[config.environment.toUpperCase()], subnetOptions(config, homeRouter));
     peer = new Peer({ config: pc, msb: bus, wallet: await walletAt(pc.keyPairPath, Wallet, options),
       protocol: DexProtocol, contract: DexContract });
     bandwidth.trackStore(peer.store, 'peer');
@@ -140,7 +126,7 @@ export async function runDexPeer(flags, { makeHandlers, configurePeer } = {}) {
     await relay.start(); peer.blindRelay = relay; step('relay ready');
     // The RESET reader's subnet join can take minutes on a slow network; the bridge and the sidechannel open without
     // waiting for it (RESET requests answer "not ready" until then). A reader that fails to open still stops the peer.
-    const resetReady = openResetReader({ bus, config, walletAt, bandwidth });
+    const resetReady = openResetReader({ bus, config, walletAt, bandwidth, homeRouter });
     resetReady.then(r => { if (closing) return r?.close(); resetPeer = r; step('reset reader ready'); },
       error => { console.error(`RESET reader failed: ${error.message}`); void close().finally(() => process.exit(1)); });
     const handlers = makeHandlers ? await makeHandlers({ bus, peer, config, resetPeer: resetReady }) : {};
@@ -152,7 +138,7 @@ export async function runDexPeer(flags, { makeHandlers, configurePeer } = {}) {
     }
     bridge = new DexBridge(peer, { host: '127.0.0.1', port: config.bridge.port, token, requireAuth: true, handlers,
       info: { peerPubkey: peer.wallet.publicKey, swarmPublicKey: peer.swarm.keyPair.publicKey.toString('hex'),
-        msbAddress: bus.wallet?.address ?? null, environment: config.environment, networkProfile: profile, servicePeerKey: config.servicePeerKey, role: config.role, locks: joinsLocks(config) } });
+        msbAddress: bus.wallet?.address ?? null, environment: config.environment, networkProfile: profile, servicePeerKey: config.servicePeerKey, role: config.role, locks: joinsLocks(config), homeRouter } });
     sidechannel = new Sidechannel(peer, { ...transport.sidechannel, bandwidth,
       onMessage: (channel, payload, connection) => bridge.handleSidechannelMessage(channel, payload, connection) });
     peer.sidechannel = sidechannel;

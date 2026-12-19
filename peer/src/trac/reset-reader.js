@@ -2,6 +2,7 @@ import { verifyResetSource } from './source.js';
 import { Peer, Wallet, createConfig, ENV } from 'trac-peer';
 import { replicateReader } from '../../runtime/reader-network.js';
 import { cooperativeApply } from '../../runtime/reader-scheduling.js';
+import { resetOptions } from '../../runtime/swarm-config.js';
 
 class ResetReader extends Peer {
   _boot() {
@@ -14,7 +15,7 @@ class ResetReader extends Peer {
   }
 }
 
-export async function openResetReader({ bus, config, walletAt, bandwidth }) {
+export async function openResetReader({ bus, config, walletAt, bandwidth, homeRouter }) {
   if (config.trac === undefined) return null;
   const reset = config.trac?.reset;
   const fields = ['bootstrap', 'channel', 'dhtBootstrap', 'source', 'beaconOptions'];
@@ -23,12 +24,7 @@ export async function openResetReader({ bus, config, walletAt, bandwidth }) {
   const source = verifyResetSource(reset.source, { local: config.environment === 'development' });
   const { default: Protocol } = await import(source.protocolFile);
   const { default: Contract } = await import(source.contractFile);
-  const pc = createConfig(ENV[config.environment.toUpperCase()], {
-    storesDirectory: config.storeDirectory, storeName: 'reset-reader', bootstrap: reset.bootstrap,
-    channel: reset.channel, dhtBootstrap: reset.dhtBootstrap, txContentHash: 'utf8-strict',
-    enableInteractiveMode: false, replicate: true, enableUpdater: true, enableBackgroundTasks: false,
-    enableTxlogs: false, apiMsgExposed: false, apiTxExposed: false
-  });
+  const pc = createConfig(ENV[config.environment.toUpperCase()], resetOptions(config, homeRouter));
   if (reset.beaconOptions != null) pc.beaconOptions = reset.beaconOptions;
   const wallet = await walletAt(pc.keyPairPath, Wallet, { networkPrefix: bus.config.addressPrefix, derivationPath: bus.config.derivationPath });
   const reader = new ResetReader({ config: pc, msb: bus, wallet, protocol: Protocol, contract: Contract });

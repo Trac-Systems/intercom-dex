@@ -25,7 +25,7 @@ export function stopBlockers(role, wallets) {
   return blockers;
 }
 
-export function lifecycleHandler({ id, config, role, wallets, dashboard, stop, fallback }) {
+export function lifecycleHandler({ id, config, role, wallets, dashboard, stop, fallback, activeHomeRouter }) {
   let stopping = false;
   return (req, res) => {
     if (!['/lifecycle', '/lifecycle/stop'].includes(req.url)) return fallback(req, res);
@@ -37,6 +37,7 @@ export function lifecycleHandler({ id, config, role, wallets, dashboard, stop, f
       try {
         if (req.method === 'GET' && req.url === '/lifecycle') return reply(200, {
           id, dataDir: realpathSync(config.dataDir), pid: process.pid, software: SOFTWARE, node: process.version,
+          homeRouter: activeHomeRouter?.() ?? false,
           ...(role.stakeView?.() ?? {}), warnings: deliveryWarnings([...(role.host?.trades.values() ?? [])], Math.floor(Date.now() / 1000)),
           signers: role.onlineSigners(), dashboard: dashboard(), blockers: stopBlockers(role, wallets), stopping,
           openTrades: [...(role.host?.trades.values() ?? [])].filter(t => !isFinished(t)).length,
