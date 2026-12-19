@@ -1,5 +1,5 @@
-import { lstatSync, readdirSync, readFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, mkdirSync, chmodSync, existsSync, constants, fstatSync, utimesSync } from 'node:fs';
-import { isAbsolute, join, basename } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, openSync, writeSync, fsyncSync, closeSync, renameSync, mkdirSync, chmodSync, existsSync, constants, fstatSync, utimesSync, rmSync, rmdirSync } from 'node:fs';
+import { isAbsolute, join, basename, dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { scryptAsync } from '@noble/hashes/scrypt.js';
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
@@ -131,17 +131,33 @@ export async function restoreSignerBackup(config, { from, passphrase, keyPasswor
     if (existsSync(keyring) && keyringPublic(keyring)?.dexKey === summary.signer) throw new Error(`This folder already holds signer ${summary.signer}. ${TWO_COPIES_RULE}`);
     throw new Error('Restore requires an empty data folder');
   }
-  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 }); chmodSync(config.dataDir, 0o700);
-  // Exclusive keyring creation also fences two restores into one folder.
-  const pub = await importKeyring(join(config.dataDir, 'keyring.json'), keyPassword, body.secrets);
+  // Stage the whole restore in a sibling folder and rename it into place only after every
+  // record is written and fsynced. An interrupted restore leaves the target absent or empty
+  // (a retry can run into the same folder), never a signer folder with a prefix of records.
+  mkdirSync(dirname(config.dataDir), { recursive: true, mode: 0o700 });
+  const staging = `${config.dataDir}.restore-tmp-${randomBytes(6).toString('hex')}`;
+  mkdirSync(staging, { mode: 0o700 }); chmodSync(staging, 0o700);
   const storeKey = Buffer.from(body.secrets.store, 'hex');
+  let pub;
   try {
-    const store = openStore(config.dataDir, storeKey);
+    pub = await importKeyring(join(staging, 'keyring.json'), keyPassword, body.secrets);
+    const store = openStore(staging, storeKey);
     for (const [name, value] of Object.entries(body.records)) {
       store.put(name, value);
       // Seconds with half a millisecond more, so the time reads back as the same whole millisecond.
-      utimesSync(join(config.dataDir, 'records', name.replaceAll(':', '_') + '.rec'), Date.now() / 1000, (body.times[name] + 0.5) / 1000);
+      utimesSync(join(staging, 'records', name.replaceAll(':', '_') + '.rec'), Date.now() / 1000, (body.times[name] + 0.5) / 1000);
     }
+    syncDir(staging);
+    const current = lookup(config.dataDir);
+    if (current) {
+      if (!current.isDirectory() || current.isSymbolicLink() || readdirSync(config.dataDir).length) throw new Error('Restore requires an empty data folder');
+      rmdirSync(config.dataDir);
+    }
+    renameSync(staging, config.dataDir);
+    syncDir(dirname(config.dataDir));
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
   } finally { storeKey.fill(0); }
   return { dexKey: pub.dexKey, boxKey: pub.boxKey, restoredFrom: basename(from), ...summary, rule: TWO_COPIES_RULE };
 }
