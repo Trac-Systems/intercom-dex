@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve, basename } from 'node:path';
 import { createKeyring, openKeyring, keyringPublic } from '../../../src/roles/keyring.js';
 import { openStore } from '../../../src/roles/store.js';
@@ -47,6 +48,32 @@ test('round trip: export, verify and restore bring back the same signer, its key
   const keys = await openKeyring(join(dataDir, 'keyring.json'), newKeyPassword), store = openStore(dataDir, keys.storeKey, { readOnly: true });
   assert.deepEqual([keys.identity.secretKey, keys.box.secretKey, keys.storeKey.toString('hex')], [s.keys.identity.secretKey, s.keys.box.secretKey, s.keys.storeKey.toString('hex')]);
   assert.deepEqual(Object.fromEntries(store.list().map(n => [n, store.get(n)])), s.records);
+  assert.equal(statSync(dataDir).mode & 0o777, 0o700);
+});
+
+test('an interrupted restore leaves no partial signer folder and the same bundle retries cleanly', async () => {
+  const s = await signer(), { file } = await exportOf(s);
+  const dataDir = join(s.dir, 'crash-restored');
+  const original = fs.writeSync;
+  let writes = 0;
+  fs.writeSync = (...args) => {
+    if (++writes === 3) throw new Error('CRASH mid-restore');
+    return original(...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(restoreTo(s, file, dataDir), /CRASH mid-restore/);
+  } finally {
+    fs.writeSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(existsSync(dataDir), false, 'no partial signer folder at the target');
+  assert.deepEqual(readdirSync(s.dir).filter(f => f.includes('.restore-tmp-')), [], 'staging cleaned up');
+  const retried = await restoreTo(s, file, dataDir);
+  assert.equal(retried.dexKey, s.keys.identity.publicKey);
+  const keys = await openKeyring(join(dataDir, 'keyring.json'), newKeyPassword);
+  const store = openStore(dataDir, keys.storeKey, { readOnly: true });
+  assert.equal(store.list().length, Object.keys(s.records).length, 'every record restored on retry');
   assert.equal(statSync(dataDir).mode & 0o777, 0o700);
 });
 
